@@ -64,10 +64,15 @@ const BarisRincian = ({ warna, label, nilai, warnaNilai = WARNA.abu }: { warna: 
  * belum jatuh tempo + menunggak — sama dengan "Total Tunggakan Aktif" di Dashboard.
  * Tagihan bulan berjalan baru ikut setelah jatuh temponya lewat (keputusan user
  * 4 Nov 2026). Tingkat pelunasan tetap hanya tagihan yang sudah jatuh tempo.
+ *
+ * Tunggakan sebelum tahun ajaran terpilih tampil di baris tersendiri, di luar totalnya,
+ * dan hanya kalau ada (keputusan user 29 Nov 2026) — sama dengan kartu di Dashboard.
  */
-export const KartuRingkasanUtama = ({ ringkasan, pemasukan }: {
+export const KartuRingkasanUtama = ({ ringkasan, pemasukan, tahunSebelumnya }: {
   ringkasan: RingkasanMetrik
   pemasukan: { total: number; transaksi: number }
+  /** tunggakanTahunSebelumnya (lib/metrikLaporan) */
+  tahunSebelumnya: number
 }) => {
   const pelunasan = ringkasan.tingkatPelunasan
   return (
@@ -111,6 +116,11 @@ export const KartuRingkasanUtama = ({ ringkasan, pemasukan }: {
             <BarisRincian warna={WARNA.hijau} label="Belum jatuh tempo" nilai={ringkasan.akanMasuk} />
             <BarisRincian warna={WARNA.merah} label="Menunggak" nilai={ringkasan.tunggakanBerjalan} warnaNilai={WARNA.merah} />
           </div>
+          {tahunSebelumnya > 0 && (
+            <div style={{ ...sKetMetrik, marginTop: '0.75rem', paddingTop: '0.6rem', borderTop: `1px solid ${WARNA.garis}`, lineHeight: 1.45 }}>
+              Tunggakan tahun ajaran sebelumnya: <strong style={{ color: WARNA.navy, whiteSpace: 'nowrap' }}>{fmt(tahunSebelumnya)}</strong>
+            </div>
+          )}
         </div>
       </div>
     </div>

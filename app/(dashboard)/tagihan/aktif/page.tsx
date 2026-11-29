@@ -913,31 +913,30 @@ function TagihanAktifContent() {
     setCatatTagihan(t)
     setCatatRiwayat(riwayat)
     setCatatDaftar(tertagih.data.daftar)
-    // Semua yang masih bersisa tercentang, sama dengan halaman bayar wali: tanpa mengubah
-    // apa pun, nominalnya melunasi bulan ini beserta tunggakannya
-    const units = unitBayar(tertagih.data.daftar)
-    setCatatDipilih(new Set(units.map(kunciUnit)))
-    setCatatJumlah(String(units.reduce((s, u) => s + u.sisa, 0)))
+    // Tidak ada yang tercentang di awal (masukan bendahara, 29 Nov 2026 — dulu semua
+    // tercentang): yang dicentang hanya yang benar-benar dibayar, jadi tidak ada komponen
+    // yang ikut tercatat lunas karena lupa dimatikan. Halaman bayar wali tetap tercentang semua.
     setCatatMuat('siap')
   }
 
-  // Centang mengubah nominal menjadi sisa semua yang tercentang
+  // Centang mengubah nominal menjadi sisa semua yang tercentang; tanpa centang, kosong
   const ubahCatat = (kunci: string[], centang: boolean) => {
     const baru = new Set(catatDipilih)
     for (const k of kunci) {
       if (centang) baru.add(k)
       else baru.delete(k)
     }
+    const total = catatUnits.filter(u => baru.has(kunciUnit(u))).reduce((s, u) => s + u.sisa, 0)
     setCatatDipilih(baru)
     setCatatGalat('')
-    setCatatJumlah(String(catatUnits.filter(u => baru.has(kunciUnit(u))).reduce((s, u) => s + u.sisa, 0)))
+    setCatatJumlah(total > 0 ? String(total) : '')
   }
 
   const simpanPembayaran = async () => {
-    if (!catatSelected || catatMuat !== 'siap' || !catatJumlah || !catatTanggal || !sekolahId) return
-    const jumlah = parseInt(catatJumlah, 10)
-    if (!jumlah || jumlah <= 0) return
+    if (!catatSelected || catatMuat !== 'siap' || !catatTanggal || !sekolahId) return
     if (catatUnitDipilih.length === 0) { setCatatGalat('Centang komponen yang dibayar.'); return }
+    const jumlah = parseInt(catatJumlah, 10)
+    if (!jumlah || jumlah <= 0) { setCatatGalat('Isi jumlah yang dibayar.'); return }
     if (jumlah > catatBatas) {
       setCatatGalat(`Jumlah melebihi sisa komponen yang dicentang (${formatRp(catatBatas)}).`)
       return
@@ -1642,7 +1641,7 @@ function TagihanAktifContent() {
                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0.7rem 1rem', borderBottom: '1px solid #F1F5F9' }}>
                       <span style={{ fontSize: '0.875rem', fontWeight: 700, color: '#1A2C4E' }}>Riwayat pembayaran</span>
                       <span style={{ fontSize: '0.78rem', fontWeight: 600, color: '#1A2C4E', cursor: 'pointer', opacity: 0.75 }}
-                        onClick={() => { resetCatatModal(); setShowCatatModal(false); router.push(`/dashboard/pembayaran?siswa_id=${catatSelected.id}`) }}>
+                        onClick={() => { resetCatatModal(); setShowCatatModal(false); router.push(`/pembayaran?siswa_id=${catatSelected.id}`) }}>
                         Lihat semua →
                       </span>
                     </div>
@@ -1703,6 +1702,16 @@ function TagihanAktifContent() {
                   </div>
                 )}
 
+                {/* Tagihan lebih dari satu bulan: sekali klik untuk bulan ini beserta bulan-bulan
+                    sebelumnya. Satu bulan saja sudah punya tombolnya sendiri di bawah. */}
+                {catatDaftar.length > 1 && (
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 8, marginBottom: '0.6rem', padding: '0 0.15rem' }}>
+                    <span style={{ fontSize: '0.8rem', fontWeight: 700, color: '#374151' }}>Centang yang dibayar</span>
+                    <TombolSemuaCatat kunci={catatDaftar.flatMap(kunciTagihan)} dipilih={catatDipilih} ubah={ubahCatat} warna="#1A2C4E"
+                      label={{ pilih: 'Pilih semua bulan', kosong: 'Kosongkan semua bulan' }} />
+                  </div>
+                )}
+
                 {/* Komponen bulan ini — dipilih seperti di halaman bayar wali */}
                 {catatIni && (
                   <div style={{ border: '1.5px solid #E2E8F0', borderRadius: 10, marginBottom: '1rem', overflow: 'hidden' }}>
@@ -1749,15 +1758,24 @@ function TagihanAktifContent() {
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.875rem', marginBottom: '1rem' }}>
                   <div>
                     <div style={{ fontSize: '0.8rem', fontWeight: 700, color: '#374151', marginBottom: '0.35rem' }}>Jumlah dibayar</div>
+                    {/* Terkunci sampai ada yang dicentang: mencentang mengisi ulang jumlahnya,
+                        jadi angka yang diketik lebih dulu akan tertimpa tanpa disadari */}
                     <input
                       type="number"
                       value={catatJumlah}
                       onChange={e => { setCatatJumlah(e.target.value); setCatatGalat('') }}
                       placeholder="0"
-                      style={{ ...sInput, width: '100%', boxSizing: 'border-box' as const, border: '1.5px solid #E2E8F0', borderRadius: 10 }}
+                      disabled={catatUnitDipilih.length === 0}
+                      aria-label="Jumlah dibayar"
+                      style={{
+                        ...sInput, width: '100%', boxSizing: 'border-box' as const, border: '1.5px solid #E2E8F0', borderRadius: 10,
+                        ...(catatUnitDipilih.length === 0 ? { background: '#F1F5F9', cursor: 'not-allowed' } : {}),
+                      }}
                     />
                     <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)', marginTop: '0.2rem' }}>
-                      ⓘ Paling banyak {formatRp(catatBatas)} untuk komponen yang dicentang
+                      ⓘ {catatUnitDipilih.length === 0
+                        ? 'Centang dulu komponen yang dibayar'
+                        : `Paling banyak ${formatRp(catatBatas)} untuk komponen yang dicentang`}
                     </div>
                   </div>
                   <div>
@@ -1811,8 +1829,9 @@ function TagihanAktifContent() {
             <div style={{ display: 'flex', gap: '0.75rem', justifyContent: 'flex-end' }}>
               <button onClick={() => { resetCatatModal(); setShowCatatModal(false) }} style={sBtnSecondary}>Tutup</button>
               {catatSiap && catatUnits.length > 0 && (
-                <button onClick={simpanPembayaran} disabled={catatSaving || !catatJumlah || !catatTanggal}
-                  style={{ ...sBtnPrimary, opacity: (catatSaving || !catatJumlah || !catatTanggal) ? 0.6 : 1, cursor: (catatSaving || !catatJumlah || !catatTanggal) ? 'not-allowed' : 'pointer' }}>
+                // Tetap bisa diklik tanpa centang atau jumlah, supaya yang kurang disebutkan
+                <button onClick={simpanPembayaran} disabled={catatSaving || !catatTanggal}
+                  style={{ ...sBtnPrimary, opacity: (catatSaving || !catatTanggal) ? 0.6 : 1, cursor: (catatSaving || !catatTanggal) ? 'not-allowed' : 'pointer' }}>
                   {catatSaving ? 'Menyimpan...' : 'Simpan Pembayaran'}
                 </button>
               )}
@@ -1878,7 +1897,7 @@ function TagihanAktifContent() {
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0.7rem 1rem', borderBottom: '1px solid #F1F5F9' }}>
                   <span style={{ fontSize: '0.875rem', fontWeight: 700, color: '#1A2C4E' }}>Riwayat pembayaran</span>
                   <span
-                    onClick={() => { setShowDetailModal(false); router.push(`/dashboard/pembayaran?siswa_id=${detailSiswa.siswa_id}`) }}
+                    onClick={() => { setShowDetailModal(false); router.push(`/pembayaran?siswa_id=${detailSiswa.siswa_id}`) }}
                     style={{ fontSize: '0.78rem', fontWeight: 600, color: '#1A2C4E', cursor: 'pointer', opacity: 0.75 }}>
                     Lihat semua →
                   </span>
@@ -2097,16 +2116,17 @@ const sCentangCatat: React.CSSProperties = {
   width: 16, height: 16, margin: '3px 0 0', accentColor: '#1A2C4E', flexShrink: 0, cursor: 'inherit',
 }
 
-/** Centang semua / kosongkan untuk satu bulan — hanya kalau ada lebih dari satu pilihan */
-function TombolSemuaCatat({ kunci, dipilih, ubah, warna }: {
+/** Centang semua / kosongkan untuk satu bulan (atau semua bulan) — hanya kalau ada lebih dari satu pilihan */
+function TombolSemuaCatat({ kunci, dipilih, ubah, warna, label = { pilih: 'Pilih semua', kosong: 'Kosongkan' } }: {
   kunci: string[]; dipilih: Set<string>; ubah: (kunci: string[], centang: boolean) => void; warna: string
+  label?: { pilih: string; kosong: string }
 }) {
   if (kunci.length < 2) return null
   const semua = kunci.every(k => dipilih.has(k))
   return (
     <button type="button" onClick={() => ubah(kunci, !semua)}
       style={{ background: 'none', border: 'none', padding: 0, color: warna, fontWeight: 700, fontSize: '0.72rem', cursor: 'pointer', fontFamily: 'inherit', textDecoration: 'underline', whiteSpace: 'nowrap' }}>
-      {semua ? 'Kosongkan' : 'Pilih semua'}
+      {semua ? label.kosong : label.pilih}
     </button>
   )
 }

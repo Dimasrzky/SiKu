@@ -10,7 +10,7 @@ import { ModalKopBelumLengkap } from '@/components/laporan/ModalKopBelumLengkap'
 import { ModalPilihKomponen } from '@/components/laporan/ModalPilihKomponen'
 import { batasJatuhTempo, type WaktuTagihan } from '@/lib/statusTagihan'
 import {
-  hitungRingkasan, hitungPemasukan, umurTunggakan, trenTagihanRealisasi, adalahTunggakan,
+  hitungRingkasan, hitungPemasukan, umurTunggakan, trenTagihanRealisasi, adalahTunggakan, tunggakanTahunSebelumnya,
   komposisiStatusSiswa, jumlahSiswaTertunggak,
 } from '@/lib/metrikLaporan'
 import { komponenBelumDibayar, komposisiPerTagihan, ringkasPerJenjang, hitungMetrikUtama, type MetrikUtama } from '@/lib/laporanUtama'
@@ -337,6 +337,8 @@ function LaporanContent() {
   // Pelunasan, akan masuk, ketepatan waktu, tunggakan — semua dari lib/metrikLaporan
   const ringkasan = useMemo(() => hitungRingkasan(periodTagihan, sekarang), [periodTagihan, sekarang])
   const pemasukan = useMemo(() => hitungPemasukan(periodTagihan), [periodTagihan])
+  // Di luar periode terpilih: semua tunggakan sebelum tahun ajaran yang sedang dilihat
+  const tahunSebelumnya = useMemo(() => tunggakanTahunSebelumnya(metrikRows, taTerpilih, sekarang), [metrikRows, taTerpilih, sekarang])
 
   // Umur tunggakan tidak mengikuti filter apa pun: piutang lama tidak hilang hanya
   // karena periode atau tahun ajarannya diganti. Tren tidak mengikuti periode, tapi
@@ -1203,8 +1205,9 @@ function LaporanContent() {
             {/* Kartu menjorok sedikit dari judul, seperti mockup */}
             <div style={{ display: 'flex', flexDirection: 'column', gap: '1.75rem', padding: '0 0.875rem' }}>
 
-              {/* Baris 1: kartu metrik — semuanya mengikuti filter periode */}
-              <KartuRingkasanUtama ringkasan={ringkasan} pemasukan={pemasukan} />
+              {/* Baris 1: kartu metrik — mengikuti filter periode, kecuali baris tunggakan
+                  tahun ajaran sebelumnya (hanya mengikuti tahun ajaran) */}
+              <KartuRingkasanUtama ringkasan={ringkasan} pemasukan={pemasukan} tahunSebelumnya={tahunSebelumnya} />
 
               {/* Baris 2: komposisi per siswa (filter periode) + tagihan vs realisasi
                   (12 bulan tahun ajaran terpilih, tidak mengikuti periode) */}

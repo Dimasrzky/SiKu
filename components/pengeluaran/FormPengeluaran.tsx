@@ -5,7 +5,7 @@ import { ArrowRight, Plus, Upload, XCircle } from 'lucide-react'
 import { supabase } from '@/lib/supabase'
 import { formatRupiah, formatRupiahRingkas } from '@/lib/formatLaporan'
 import { tanggalWIB } from '@/lib/metrikLaporan'
-import { kunciKomponen, statusSumberDana, type StatusSumberDana } from '@/lib/kasKomponen'
+import { bagiMenurutSaldo, kunciKomponen, statusSumberDana, type StatusSumberDana } from '@/lib/kasKomponen'
 import {
   MAKS_KETERANGAN, MAKS_NAMA_SATUAN, angkaKeIsian, bacaAngkaIsian, formatLama, hitungJumlah, rupiahKeIsian, tanggalKeIso,
   urutkanKategori, type KategoriPengeluaran, type Pengeluaran,
@@ -21,6 +21,8 @@ import { FONT_PENGELUARAN, NAVY } from './BagianPengeluaran'
 // Kanan: Volume × Biaya Satuan = Jumlah total (boleh diubah kalau beda dengan nota), lalu
 // sumber dana — komponen yang membiayainya, minimal satu, masing-masing dengan nominal —
 // dan status: Belum lengkap / Kelebihan / Sesuai. Hanya "Sesuai" yang bisa disimpan.
+// Sumber dana dicentang satu per satu, atau "Semua komponen" yang dibagi menurut sisa
+// saldo (29 Nov 2026); mengubah satu centang atau nominalnya kembali ke satu per satu.
 // Penyimpanan lewat fungsi database simpan_pengeluaran: pengeluaran dan sumber dananya
 // tersimpan bersamaan atau tidak sama sekali.
 
@@ -59,7 +61,7 @@ const IsianRupiah = ({ nilai, onUbah, label, kecil = false, autoFocus = false, w
     <input type="text" inputMode="numeric" value={rupiahKeIsian(nilai)} autoFocus={autoFocus}
       onChange={e => onUbah(e.target.value.replace(/\D/g, '').replace(/^0+(?=\d)/, '').slice(0, 13))} placeholder="0"
       aria-label={label}
-      style={{ ...sInput, height: kecil ? 32 : 40, paddingLeft: kecil ? 30 : 38, fontSize: kecil ? '0.78rem' : '0.84rem', borderColor: warnaBingkai ?? sInput.borderColor }} />
+      style={{ ...sInput, height: kecil ? 32 : 40, paddingLeft: kecil ? 30 : 38, fontSize: kecil ? '0.78rem' : '0.84rem', border: `1.5px solid ${warnaBingkai ?? WARNA_BINGKAI}` }} />
   </div>
 )
 
@@ -100,6 +102,9 @@ export const FormPengeluaran = ({ sekolahId, kategori, pilihanSumber, awal, tang
   // Sumber dana: kunci komponen → nominal (digit) untuk yang dicentang
   const [sumber, setSumber] = useState<Record<string, string>>(() =>
     Object.fromEntries((awal?.sumber_dana ?? []).map(s => [kunciKomponen(s.nama_komponen), String(s.nominal)])))
+  // "Semua komponen": nominalnya dihitung dari Jumlah total (sumberSemua di bawah), tidak
+  // disimpan di `sumber` — jadi kembali ke "Satu per satu" memulihkan pilihan sebelumnya
+  const [semuaKomponen, setSemuaKomponen] = useState(false)
   // Kolom nominal yang baru muncul karena dicentang langsung difokus (bukan saat form dibuka)
   const [fokusKunci, setFokusKunci] = useState<string | null>(null)
 
@@ -152,25 +157,56 @@ export const FormPengeluaran = ({ sekolahId, kategori, pilihanSumber, awal, tang
   // Jenis bisa dibuat atau dihapus lewat Kelola Kategori selagi form ini terbuka
   const kategoriEfektif = daftarKategori.some(k => k.id === kategoriId) ? kategoriId : daftarKategori[0]?.id ?? ''
 
-  const dipilih = pilihan.filter(p => p.kunci in sumber)
-  const diambil = dipilih.reduce((s, p) => s + Number(sumber[p.kunci] || 0), 0)
+  const sumberSemua = useMemo<Record<string, string>>(
+    () => Object.fromEntries([...bagiMenurutSaldo(pilihan, nilaiJumlah)].map(([kunci, n]) => [kunci, String(n)])),
+    [pilihan, nilaiJumlah],
+  )
+  const sumberEfektif = semuaKomponen ? sumberSemua : sumber
+
+  const dipilih = pilihan.filter(p => p.kunci in sumberEfektif)
+  const diambil = dipilih.reduce((s, p) => s + Number(sumberEfektif[p.kunci] || 0), 0)
   // Form yang belum diisi (jumlah 0, belum ada sumber dana) belum lengkap, bukan "sesuai"
   const status  = nilaiJumlah > 0 && dipilih.length > 0 ? statusSumberDana(nilaiJumlah, diambil) : 'kurang'
   const gaya    = LABEL_STATUS[status]
   const isiBar  = nilaiJumlah > 0 ? Math.min(100, (diambil / nilaiJumlah) * 100) : 0
 
-  const centang = (p: PilihanSumberDana, ya: boolean) => {
+  // Uang yang tersedia untuk "Semua komponen": saldo yang minus tidak mengurangi yang lain
+  const tersedia = pilihan.reduce((s, p) => s + Math.max(0, p.sisa), 0)
+  const keteranganSemua: { teks: string; peringatan: boolean } | null = !semuaKomponen ? null
+    : tersedia <= 0
+      ? { teks: 'Belum ada komponen yang punya saldo. Pilih sumber dananya satu per satu.', peringatan: true }
+    : nilaiJumlah <= 0
+      ? { teks: 'Isi Jumlah total dulu, pembagiannya dihitung otomatis.', peringatan: false }
+    : nilaiJumlah > tersedia
+      ? { teks: `Saldo semua komponen hanya ${formatRupiah(tersedia)}. Tentukan komponen yang menanggung kekurangan ${formatRupiah(nilaiJumlah - tersedia)}: tambah nominalnya atau centang komponen lain.`, peringatan: true }
+      : { teks: `Dibagi ke ${dipilih.length} komponen menurut sisa saldonya.`, peringatan: false }
+
+  const gantiCara = (semua: boolean) => {
     setGalat('')
+    setFokusKunci(null)
+    setSemuaKomponen(semua)
+  }
+
+  // Mengubah satu centang atau nominal selalu kembali ke "Satu per satu"; angka komponen
+  // lain yang sedang tampil (termasuk hasil "Semua komponen") tetap
+  const ubahSumber = (baru: Record<string, string>) => {
+    setGalat('')
+    setSumber(baru)
+    setSemuaKomponen(false)
+  }
+
+  const centang = (p: PilihanSumberDana, ya: boolean) => {
     setFokusKunci(ya ? p.kunci : null)
-    setSumber(lama => {
-      const baru = { ...lama }
-      if (!ya) { delete baru[p.kunci]; return baru }
+    const baru = { ...sumberEfektif }
+    if (ya) {
       // Langsung terisi kekurangannya — kalau cukup satu komponen, bendahara tinggal menyimpan
-      const lainnya = Object.entries(lama).reduce((s, [, v]) => s + Number(v || 0), 0)
+      const lainnya = Object.values(sumberEfektif).reduce((s, v) => s + Number(v || 0), 0)
       const kurang  = Math.max(0, nilaiJumlah - lainnya)
       baru[p.kunci] = kurang > 0 ? String(kurang) : ''
-      return baru
-    })
+    } else {
+      delete baru[p.kunci]
+    }
+    ubahSumber(baru)
   }
 
   const pilihFoto = (berkas: File | undefined) => {
@@ -204,8 +240,12 @@ export const FormPengeluaran = ({ sekolahId, kategori, pilihanSumber, awal, tang
       return setGalat('Volume harus angka lebih dari 0, paling banyak 2 angka di belakang koma.')
     }
     if (!(nilaiJumlah > 0))                        return setGalat('Jumlah total wajib diisi dan lebih dari 0.')
-    if (dipilih.length === 0)                      return setGalat('Pilih minimal satu sumber dana.')
-    const kosong = dipilih.find(p => !(Number(sumber[p.kunci] || 0) > 0))
+    if (dipilih.length === 0) {
+      return setGalat(semuaKomponen
+        ? 'Belum ada komponen yang punya saldo. Pilih sumber dananya satu per satu.'
+        : 'Pilih minimal satu sumber dana.')
+    }
+    const kosong = dipilih.find(p => !(Number(sumberEfektif[p.kunci] || 0) > 0))
     if (kosong)                                    return setGalat(`Isi nominal yang diambil dari ${kosong.nama}.`)
     if (status !== 'sesuai') {
       return setGalat(status === 'kurang'
@@ -229,7 +269,7 @@ export const FormPengeluaran = ({ sekolahId, kategori, pilihanSumber, awal, tang
           biaya_satuan:  angkaBiaya,
           jumlah:        nilaiJumlah,
         },
-        p_sumber: dipilih.map(p => ({ komponen_id: p.komponen_id, nama_komponen: p.nama, nominal: Number(sumber[p.kunci]) })),
+        p_sumber: dipilih.map(p => ({ komponen_id: p.komponen_id, nama_komponen: p.nama, nominal: Number(sumberEfektif[p.kunci]) })),
       })
       if (error || typeof data !== 'string') { setGalat(pesanGalat(error)); return }
       const id = data
@@ -361,7 +401,35 @@ export const FormPengeluaran = ({ sekolahId, kategori, pilihanSumber, awal, tang
           </div>
 
           <div>
-            <span style={sLabel}>Sumber dana</span>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem 0.75rem', flexWrap: 'wrap', marginBottom: 7 }}>
+              <span style={{ ...sLabel, marginBottom: 0 }}>Sumber dana</span>
+              {/* Dengan satu komponen saja, kedua cara sama */}
+              {pilihan.length > 1 && (
+                <div role="group" aria-label="Cara memilih sumber dana" style={{ display: 'inline-flex', background: '#E5E9F0', borderRadius: 8, padding: 3, gap: 2 }}>
+                  {([[false, 'Satu per satu'], [true, 'Semua komponen']] as const).map(([semua, label]) => {
+                    const aktif = semua === semuaKomponen
+                    return (
+                      <button key={label} type="button" aria-pressed={aktif} onClick={() => gantiCara(semua)} className="fp-tekan"
+                        style={{
+                          border: `1px solid ${aktif ? '#CBD5E1' : 'transparent'}`, borderRadius: 6, padding: '0.28rem 0.75rem',
+                          fontSize: '0.74rem', fontWeight: 500, fontFamily: 'inherit', letterSpacing: 'inherit', whiteSpace: 'nowrap', cursor: 'pointer',
+                          background: aktif ? '#fff' : 'transparent', color: aktif ? NAVY : '#4B5563',
+                          boxShadow: aktif ? '0 1px 3px rgba(26,44,78,0.12)' : 'none',
+                        }}>
+                        {label}
+                      </button>
+                    )
+                  })}
+                </div>
+              )}
+            </div>
+            {keteranganSemua && (
+              <div role="status" style={keteranganSemua.peringatan
+                ? { fontSize: '0.74rem', color: '#92400E', background: '#FEF3C7', borderRadius: 8, padding: '0.5rem 0.7rem', lineHeight: 1.5, marginBottom: 6 }
+                : { fontSize: '0.72rem', color: '#64748B', lineHeight: 1.5, marginBottom: 2 }}>
+                {keteranganSemua.teks}
+              </div>
+            )}
             {pilihan.length === 0 ? (
               <div style={{ fontSize: '0.78rem', color: '#92400E', background: '#FEF3C7', borderRadius: 8, padding: '0.65rem 0.8rem', lineHeight: 1.5 }}>
                 Belum ada komponen tagihan. Buat komponen di menu Tagihan › Komponen Tagihan dulu.
@@ -369,8 +437,8 @@ export const FormPengeluaran = ({ sekolahId, kategori, pilihanSumber, awal, tang
             ) : (
               <div className="pg-gulir" style={{ display: 'flex', gap: '0.75rem', overflowX: 'auto', padding: '4px 4px 10px', margin: '0 -4px', scrollSnapType: 'x proximity' }}>
                 {pilihan.map(p => {
-                  const ya       = p.kunci in sumber
-                  const nominal  = Number(sumber[p.kunci] || 0)
+                  const ya       = p.kunci in sumberEfektif
+                  const nominal  = Number(sumberEfektif[p.kunci] || 0)
                   const melebihi = ya && nominal > Math.max(0, p.sisa)
                   return (
                     <div key={p.kunci} style={{
@@ -390,9 +458,9 @@ export const FormPengeluaran = ({ sekolahId, kategori, pilihanSumber, awal, tang
                       </div>
                       {ya && (
                         <div style={{ marginTop: '0.5rem' }}>
-                          <IsianRupiah kecil autoFocus={fokusKunci === p.kunci} nilai={sumber[p.kunci]} label={`Nominal dari ${p.nama}`}
+                          <IsianRupiah kecil autoFocus={fokusKunci === p.kunci} nilai={sumberEfektif[p.kunci]} label={`Nominal dari ${p.nama}`}
                             warnaBingkai={melebihi ? '#F59E0B' : '#93B4E8'}
-                            onUbah={v => { setGalat(''); setSumber(s => ({ ...s, [p.kunci]: v })) }} />
+                            onUbah={v => ubahSumber({ ...sumberEfektif, [p.kunci]: v })} />
                           {melebihi && (
                             <div style={{ fontSize: '0.64rem', color: '#B45309', marginTop: 4, lineHeight: 1.35 }}>
                               Melebihi sisa — saldo {p.nama} jadi minus
@@ -461,8 +529,10 @@ const sKotak: React.CSSProperties = {
 const sLabel: React.CSSProperties = { display: 'block', fontSize: '0.86rem', fontWeight: 700, color: NAVY, marginBottom: 7 }
 const sOpsional: React.CSSProperties = { color: '#94A3B8', fontWeight: 400 }
 
+const WARNA_BINGKAI = '#D5DBE5'
+
 const sInput: React.CSSProperties = {
-  width: '100%', height: 40, padding: '0 0.8rem', border: '1.5px solid #D5DBE5', borderRadius: 8, fontSize: '0.84rem',
+  width: '100%', height: 40, padding: '0 0.8rem', border: `1.5px solid ${WARNA_BINGKAI}`, borderRadius: 8, fontSize: '0.84rem',
   boxSizing: 'border-box', outline: 'none', background: '#fff', fontFamily: 'inherit', letterSpacing: 'inherit', color: '#0F172A',
   boxShadow: '0 1px 4px rgba(26,44,78,0.10)',
 }

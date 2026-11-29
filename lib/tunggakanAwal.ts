@@ -13,6 +13,20 @@
 //   SiKu). Disimpan apa adanya di tagihan_item.nominal dengan potongan 0.
 // - Tunggakan awal bisa diubah atau dihapus selama belum ada pembayaran / bukti transfer.
 //
+// Tunggakan dari TAHUN AJARAN SEBELUMNYA (keputusan user 29 Nov 2026) memakai tagihan yang
+// sama, dengan aturan yang berbeda di tiga hal:
+// - Bulannya: sampai 6 tahun ajaran ke belakang, dihitung mundur per 12 bulan dari awal
+//   tahun ajaran aktif. Tahun ajarannya tidak perlu ada di database — yang menentukan
+//   tagihan hanya bulan dan tahunnya. JANGAN membuat baris tahun_ajaran lama untuk ini
+//   (lihat lib/tahunAjaran).
+// - Komponennya dipilih dari semua komponen sekolah dengan nominal awal kosong: kelas dan
+//   harga siswa waktu itu tidak diketahui, jadi paket kelas sekarang tidak dipakai. Dengan
+//   alasan yang sama kelas di tagihannya dikosongkan — laporan per jenjang dan kelas
+//   melewatinya, angka sekolah tetap memuatnya.
+// - Penyimpanannya eksplisit per bulan (`lama`): bulan yang tidak dikirim TIDAK disentuh.
+//   Bagian tahun ajaran aktif (`bulan`) adalah keadaan yang diinginkan, dan hanya berlaku
+//   untuk bulan-bulannya sendiri. Bagian yang tidak dikirim tidak disentuh sama sekali.
+//
 // Terbuka untuk semua sekolah sejak 30 Okt 2026 (sebelumnya khusus sekolah demo); route-nya di
 // /api/tagihan/tunggakan-awal, tombolnya di halaman Tagihan Aktif.
 //
@@ -23,6 +37,9 @@ export const SUMBER_INPUT_MANUAL = 'input_manual'
 
 /** Batas atas nominal satu komponen, penjaga salah ketik angka nol */
 export const NOMINAL_MAKS = 100_000_000
+
+/** Tahun ajaran sebelumnya yang bisa diisi — selama masa sekolah SD/MI */
+export const MAKS_TAHUN_LAMA = 6
 
 /**
  * - `kosong`: belum ada tagihan untuk bulan ini — bisa diisi
@@ -46,6 +63,12 @@ export interface KomponenTunggakanAwal {
    * ditagih di satu bulan (satu semester / satu tahun ajaran). null untuk komponen rutin.
    */
   kunciCakupan: string | null
+  /**
+   * Hanya tahun ajaran sebelumnya: komponennya sudah dihapus dari sekolah, jadi baris ini
+   * tidak bisa diubah dan selalu ikut selama bulannya tersimpan. `komponen_id`-nya bukan
+   * id komponen dan tidak dikirim.
+   */
+  tetap?:       boolean
 }
 
 export interface BulanTunggakanAwal {
@@ -56,6 +79,13 @@ export interface BulanTunggakanAwal {
   /** Alasan tunggakan awal ini tidak bisa diubah lagi; null kalau masih bisa */
   terkunci:    string | null
   komponen:    KomponenTunggakanAwal[]
+}
+
+/** Satu tahun ajaran sebelum yang aktif; `nama` dihitung dari bulannya, mis. "2025/2026" */
+export interface TahunAjaranLama {
+  nama:  string
+  /** Terlama dulu; `komponen` = semua komponen sekolah, yang belum tersimpan bernominal 0 */
+  bulan: BulanTunggakanAwal[]
 }
 
 export interface DataTunggakanAwal {
@@ -71,19 +101,31 @@ export interface DataTunggakanAwal {
   bulan:       BulanTunggakanAwal[]
   /** Kelas siswa belum masuk paket tahun ajaran aktif, jadi tidak ada usulan komponen */
   tanpaPaket:  boolean
+  /** Tahun ajaran sebelumnya, terbaru dulu */
+  tahunLama:   TahunAjaranLama[]
 }
 
-/**
- * Isi tunggakan awal satu siswa yang diinginkan. Bulan berisi tunggakan awal yang tidak
- * dikirim dihapus; bulan yang terkunci tidak disentuh.
- */
+export interface IsianBulanTunggakan {
+  bulan:    number
+  tahun:    number
+  komponen: { komponen_id: string; nominal: number }[]
+}
+
+/** Perubahan satu bulan di tahun ajaran sebelumnya; `hapus` mengabaikan komponennya */
+export interface IsianBulanLama extends IsianBulanTunggakan {
+  aksi: 'simpan' | 'hapus'
+}
+
+/** Minimal salah satu bagian terisi. Bagian yang tidak dikirim tidak disentuh sama sekali. */
 export interface SimpanTunggakanAwal {
   siswa_id: string
-  bulan: {
-    bulan:    number
-    tahun:    number
-    komponen: { komponen_id: string; nominal: number }[]
-  }[]
+  /**
+   * Tahun ajaran AKTIF, isi yang diinginkan: bulannya yang berisi tunggakan awal tapi tidak
+   * dikirim dihapus; bulan yang terkunci tidak disentuh.
+   */
+  bulan?: IsianBulanTunggakan[]
+  /** Tahun ajaran SEBELUMNYA, hanya bulan yang berubah: yang tidak dikirim tidak disentuh */
+  lama?:  IsianBulanLama[]
 }
 
 export interface HasilSimpanTunggakanAwal {

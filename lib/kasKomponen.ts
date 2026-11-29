@@ -12,6 +12,9 @@ import { bacaAlokasi } from './rincianKomponen'
 // - Sumber dana satu pengeluaran harus berjumlah TEPAT sama dengan pengeluarannya.
 // - Mengambil melebihi sisa saldo komponen boleh, saldonya tampil minus (SiKu tidak tahu
 //   kas sekolah sebelum memakai SiKu).
+// - "Semua komponen" (29 Nov 2026) membagi pengeluaran menurut SISA SALDO, bukan menurut
+//   total pemasukan: komponen yang pemasukannya besar tapi sudah banyak terpakai tidak
+//   boleh jadi minus selagi komponen lain masih punya uang.
 //
 // Berkas ini dipakai browser dan ekspor — jangan mengimpor apa pun yang khusus server.
 
@@ -54,6 +57,26 @@ function gabungBagian(bagian: BagianKomponen[]): BagianKomponen[] {
 }
 
 /**
+ * Bagi `jumlah` rupiah menurut `bobot` (totalnya harus lebih dari 0). Sisa pembulatan ke
+ * pecahan terbesar, jadi jumlah bagiannya selalu tepat sama dengan `jumlah`.
+ */
+function bagiMenurutBobot(jumlah: number, bobot: number[]): number[] {
+  const totalBobot = bobot.reduce((s, b) => s + b, 0)
+  const kasar = bobot.map(b => (jumlah * b) / totalBobot)
+  const bulat = kasar.map(k => Math.floor(k))
+  let sisa = jumlah - bulat.reduce((s, b) => s + b, 0)
+  const urut = kasar
+    .map((k, i) => ({ i, pecahan: k - bulat[i] }))
+    .sort((a, b) => b.pecahan - a.pecahan || a.i - b.i)
+  for (const { i } of urut) {
+    if (sisa <= 0) break
+    bulat[i] += 1
+    sisa -= 1
+  }
+  return bulat
+}
+
+/**
  * Bagian tiap komponen dari satu pembayaran.
  * - Dicatat per komponen (pembayaran.alokasi cocok dengan rincian tagihannya): apa adanya.
  * - Selain itu (tagihan dibayar utuh, data lama, payment gateway): dibagi menurut porsi
@@ -78,22 +101,11 @@ export function bagiPembayaranKeKomponen(
     return gabungBagian(alokasi.map(a => ({ nama: perId.get(a.tagihan_item_id)?.nama_komponen || a.nama_komponen, jumlah: a.jumlah })))
   }
 
-  const bobot      = items.map(i => Math.max(0, Number(i.nominal) - Number(i.potongan)))
-  const totalBobot = bobot.reduce((s, b) => s + b, 0)
-  if (totalBobot <= 0) return [{ nama: NAMA_LAINNYA, jumlah }]
+  const bobot = items.map(i => Math.max(0, Number(i.nominal) - Number(i.potongan)))
+  if (bobot.every(b => b <= 0)) return [{ nama: NAMA_LAINNYA, jumlah }]
 
-  const kasar = bobot.map(b => (jumlah * b) / totalBobot)
-  const bulat = kasar.map(k => Math.floor(k))
-  let sisa = jumlah - bulat.reduce((s, b) => s + b, 0)
-  const urut = kasar
-    .map((k, i) => ({ i, pecahan: k - bulat[i] }))
-    .sort((a, b) => b.pecahan - a.pecahan || a.i - b.i)
-  for (const { i } of urut) {
-    if (sisa <= 0) break
-    bulat[i] += 1
-    sisa -= 1
-  }
-  return gabungBagian(items.map((it, i) => ({ nama: it.nama_komponen, jumlah: bulat[i] })))
+  const bagian = bagiMenurutBobot(jumlah, bobot)
+  return gabungBagian(items.map((it, i) => ({ nama: it.nama_komponen, jumlah: bagian[i] })))
 }
 
 // ── Saldo per komponen ───────────────────────────────────────────────────────
@@ -148,6 +160,23 @@ export type StatusSumberDana = 'kurang' | 'lebih' | 'sesuai'
 
 export const statusSumberDana = (jumlahPengeluaran: number, diambil: number): StatusSumberDana =>
   diambil === jumlahPengeluaran ? 'sesuai' : diambil < jumlahPengeluaran ? 'kurang' : 'lebih'
+
+/**
+ * "Semua komponen": nominal yang diambil dari tiap komponen untuk satu pengeluaran, menurut
+ * besar sisa saldonya. Komponen tanpa saldo (nol atau minus) dan yang bagiannya Rp 0 tidak
+ * ikut. Selama saldo yang tersedia cukup, totalnya tepat `jumlah` dan tidak ada komponen
+ * yang jadi minus. Kalau tidak cukup, semua sisa saldo dipakai — kekurangannya dibiarkan
+ * supaya bendahara yang memilih komponen mana yang menanggungnya.
+ */
+export function bagiMenurutSaldo(pilihan: { kunci: string; sisa: number }[], jumlah: number): Map<string, number> {
+  const berdana  = pilihan.filter(p => p.sisa > 0)
+  const tersedia = berdana.reduce((s, p) => s + p.sisa, 0)
+  if (!(jumlah > 0) || tersedia <= 0) return new Map()
+  const bagian = jumlah >= tersedia
+    ? berdana.map(p => p.sisa)
+    : bagiMenurutBobot(jumlah, berdana.map(p => p.sisa))
+  return new Map(berdana.map((p, i): [string, number] => [p.kunci, bagian[i]]).filter(([, n]) => n > 0))
+}
 
 /** Warna tiap komponen: dari daftar komponen tagihan, selain itu bergiliran */
 export function petaWarnaKomponen(

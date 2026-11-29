@@ -1,4 +1,4 @@
-import { periodeIndex } from './komponenTagihan'
+import { periodeDariISO, periodeIndex } from './komponenTagihan'
 import { batasJatuhTempo, lewatJatuhTempo, statusEfektif, tanpaKewajiban, type StatusTagihan, type WaktuTagihan } from './statusTagihan'
 
 // Rumus metrik laporan — satu-satunya sumber. Level sekolah memakainya sekarang;
@@ -178,6 +178,30 @@ export function hitungRingkasan(rows: TagihanMetrik[], sekarang: Date): Ringkasa
     jumlahTelat,
     rataHariTelat:    jumlahTelat > 0 ? totalHariTelat / jumlahTelat : null,
   }
+}
+
+/**
+ * "Tunggakan tahun ajaran sebelumnya" (keputusan user 29 Nov 2026): sisa semua tagihan
+ * dari bulan-bulan SEBELUM tahun ajaran itu dimulai — yang dimasukkan lewat Input
+ * Tunggakan maupun yang dulu diterbitkan SiKu. Baris tersendiri di bawah Total tunggakan
+ * Dashboard (tahun ajaran aktif) dan Laporan (tahun ajaran yang dipilih). Total tunggakan
+ * hanya memuat bulan di dalam tahun ajarannya, jadi keduanya tidak pernah tumpang tindih.
+ *
+ * Aturannya sama dengan Total tunggakan: semua bulan lalu yang masih bersisa, sudah jatuh
+ * tempo atau belum. Bulan berjalan tidak pernah ikut. Tanpa tahun ajaran hasilnya 0,
+ * karena Total tunggakan sudah memuat semuanya.
+ */
+export function tunggakanTahunSebelumnya(
+  rows: TagihanSisaDasar[],
+  tahunAjaran: { tanggal_mulai: string } | null,
+  sekarang: Date,
+): number {
+  if (!tahunAjaran) return 0
+  const [tahunIni, bulanIni] = tanggalWIB(sekarang).split('-').map(Number)
+  const batas = Math.min(periodeDariISO(tahunAjaran.tanggal_mulai), periodeIndex(bulanIni, tahunIni))
+  return rows
+    .filter(t => periodeIndex(t.bulan, t.tahun) < batas && !tanpaKewajiban(t.total_nominal) && !sudahLunas(t))
+    .reduce((s, t) => s + sisaTagihan(t), 0)
 }
 
 /**

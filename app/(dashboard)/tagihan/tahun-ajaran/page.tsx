@@ -1,10 +1,15 @@
 'use client'
 
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { useRouter } from 'next/navigation'
 import Image from 'next/image'
 import { Pencil, Plus, AlertTriangle, CheckCircle2, XCircle, ChevronRight, Users2, LayoutGrid, BookOpen, Save, X } from 'lucide-react'
 import { supabase } from '@/lib/supabase'
+import { tanggalWIB } from '@/lib/metrikLaporan'
+import { BULAN_PANJANG } from '@/lib/formatLaporan'
+import {
+  bolehMenggantikan, pesanEditAktif, pesanTahunAjaranMendatang, tanggalSaja, type KunciEditAktif,
+} from '@/lib/tahunAjaran'
 import { SkeletonTahunAjaran } from '@/components/skeleton/SkeletonTagihan'
 
 // ── Types ─────────────────────────────────────────────────────────────────────
@@ -159,6 +164,10 @@ export default function TahunAjaranPage() {
   const [editSemester,   setEditSemester]   = useState<SemesterState>({ ganjil: { mulai: '', selesai: '' }, genap: { mulai: '', selesai: '' } })
   const [editSaving,     setEditSaving]     = useState(false)
   const [editError,      setEditError]      = useState('')
+  // Batas edit tahun ajaran aktif dari server; isian terkunci sampai batasnya diketahui
+  const [kunciEdit,      setKunciEdit]      = useState<KunciEditAktif | null>(null)
+  // Balasan untuk modal yang sudah dibuka ulang diabaikan
+  const bukaEditRef = useRef(0)
 
   // Setup mode state
   const [nama,     setNama]     = useState(DEFAULT_TAHUN_AJARAN)
@@ -176,15 +185,19 @@ export default function TahunAjaranPage() {
 
   useEffect(() => {
     ;(async () => {
-      const [{ data: pData }, { data: ta }, { data: upcoming }] = await Promise.all([
+      const [{ data: pData }, { data: ta }, { data: belumAktif }] = await Promise.all([
         supabase.from('pengaturan').select('setup_steps').maybeSingle(),
         supabase.from('tahun_ajaran').select(TA_SELECT).eq('is_aktif', true).maybeSingle(),
         // Mendatang = belum aktif DAN belum diarsipkan. Tanpa filter arsip, tahun ajaran
         // yang sudah lewat ikut terjaring dan justru diaktifkan ulang.
         supabase.from('tahun_ajaran').select(TA_SELECT).eq('is_aktif', false)
           .is('diarsipkan_pada', null)
-          .order('tanggal_mulai', { ascending: true }).limit(1).maybeSingle(),
+          .order('tanggal_mulai', { ascending: true }).limit(20),
       ])
+      // Yang mulai sebelum tahun ajaran aktif bukan tahun ajaran mendatang: mengaktifkannya
+      // berarti mundur ke periode lama (lib/tahunAjaran)
+      const upcoming = ((belumAktif ?? []) as TahunAjaranData[])
+        .find(calon => bolehMenggantikan(calon, ta as TahunAjaranData | null)) ?? null
 
       const steps = (pData?.setup_steps ?? {}) as Record<string, boolean>
       setSetupSteps(steps)
@@ -193,23 +206,24 @@ export default function TahunAjaranPage() {
         setSetupDone(true)
         if (ta) setTaData(ta as TahunAjaranData)
 
-        let upcomingTyped: TahunAjaranData | null = null
-
         if (upcoming) {
-          upcomingTyped = upcoming as TahunAjaranData
           const today     = new Date(); today.setHours(0, 0, 0, 0)
-          const startDate = new Date(upcomingTyped.tanggal_mulai); startDate.setHours(0, 0, 0, 0)
+          const startDate = new Date(upcoming.tanggal_mulai); startDate.setHours(0, 0, 0, 0)
           if (startDate <= today) {
             const { data: { session } } = await supabase.auth.getSession()
-            await fetch('/api/tahun-ajaran', {
+            const res = await fetch('/api/tahun-ajaran', {
               method: 'PATCH',
               headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${session?.access_token ?? ''}` },
-              body: JSON.stringify({ id: upcomingTyped.id }),
-            })
-            window.location.reload()
-            return
+              body: JSON.stringify({ id: upcoming.id }),
+            }).catch(() => null)
+            // Dimuat ulang hanya kalau berhasil — kalau ditolak atau gagal, memuat ulang
+            // akan mencobanya lagi tanpa henti
+            if (res?.ok) {
+              window.location.reload()
+              return
+            }
           }
-          setUpcomingData(upcomingTyped)
+          setUpcomingData(upcoming)
         }
 
         const [
@@ -391,6 +405,8 @@ export default function TahunAjaranPage() {
           !newSemester.genap.mulai  || !newSemester.genap.selesai) {
         setNewError('Pembagian semester belum lengkap.'); return
       }
+      const ditolak = pesanTahunAjaranMendatang({ tanggal_mulai: newMulai, tanggal_selesai: newSelesai }, taData, tanggalWIB(new Date()))
+      if (ditolak) { setNewError(ditolak); return }
       setNewSaving(true)
       const { data: { session } } = await supabase.auth.getSession()
       const res = await fetch('/api/tahun-ajaran', {
@@ -411,20 +427,64 @@ export default function TahunAjaranPage() {
       window.location.reload()
     }
 
-    const openEditModal = (target: 'aktif' | 'upcoming') => {
+    const openEditModal = async (target: 'aktif' | 'upcoming') => {
       const src = target === 'aktif' ? taData : upcomingData
       if (!src) return
+      const urutan = ++bukaEditRef.current
       setEditTarget(target)
       setEditRecordId(src.id)
       setEditNama(src.nama)
-      setEditMulai(src.tanggal_mulai)
-      setEditSelesai(src.tanggal_selesai)
+      // Kolomnya membawa jam; tanpa dipotong, isian tanggalnya tampil kosong
+      setEditMulai(tanggalSaja(src.tanggal_mulai))
+      setEditSelesai(tanggalSaja(src.tanggal_selesai))
       setEditSemester({
-        ganjil: { mulai: src.semester_ganjil_mulai, selesai: src.semester_ganjil_selesai },
-        genap:  { mulai: src.semester_genap_mulai,  selesai: src.semester_genap_selesai  },
+        ganjil: { mulai: tanggalSaja(src.semester_ganjil_mulai), selesai: tanggalSaja(src.semester_ganjil_selesai) },
+        genap:  { mulai: tanggalSaja(src.semester_genap_mulai),  selesai: tanggalSaja(src.semester_genap_selesai)  },
       })
       setEditError('')
+      setKunciEdit(null)
       setShowEditModal(true)
+      if (target !== 'aktif') return
+
+      const { data: { session } } = await supabase.auth.getSession()
+      const res  = await fetch('/api/tahun-ajaran', {
+        headers: { 'Authorization': `Bearer ${session?.access_token ?? ''}` },
+      }).catch(() => null)
+      const json = res ? await res.json().catch(() => null) as { data: KunciEditAktif | null; error: string | null } | null : null
+      if (urutan !== bukaEditRef.current) return
+      if (!res?.ok || !json?.data) {
+        setEditError(json?.error ?? 'Data tahun ajaran gagal dimuat. Tutup lalu buka lagi.')
+        return
+      }
+      setKunciEdit(json.data)
+    }
+
+    // Tahun ajaran aktif belum boleh disimpan sebelum batas editnya diketahui
+    const editAktif     = editTarget === 'aktif'
+    const tungguKunci   = editAktif && !kunciEdit
+    const namaTerkunci  = tungguKunci || (editAktif && !!kunciEdit?.namaTerkunci)
+    const mulaiTerkunci = tungguKunci || (editAktif && !!kunciEdit?.tagihanTerakhir)
+    const namaAsal      = (editAktif ? taData : upcomingData)?.nama ?? ''
+    const catatanKunci  = !editAktif || !kunciEdit ? [] : [
+      kunciEdit.namaTerkunci ? 'Nama terkunci karena sudah dipakai paket, komponen, atau tagihan.' : null,
+      kunciEdit.tagihanTerakhir
+        ? `Tanggal mulai terkunci karena sudah ada tagihan. Tanggal selesai paling awal ${BULAN_PANJANG[kunciEdit.tagihanTerakhir.bulan]} ${kunciEdit.tagihanTerakhir.tahun}, bulan tagihan terakhir.`
+        : null,
+      kunciEdit.mendatang
+        ? `Tanggal selesai harus sebelum tahun ajaran ${kunciEdit.mendatang.nama} dimulai (${formatTgl(kunciEdit.mendatang.tanggal_mulai)}).`
+        : null,
+    ].filter((c): c is string => c !== null)
+
+    const ubahEditSelesai = (nilai: string) => {
+      setEditSelesai(nilai)
+      // Sudah ada tagihan: batas antarsemester tidak digeser, karena komponen per semester
+      // yang sudah ditagih dihitung dari batas itu — cukup akhir semester genapnya
+      if (editAktif && kunciEdit?.tagihanTerakhir) {
+        setEditSemester(s => ({ ...s, genap: { ...s.genap, selesai: nilai } }))
+        return
+      }
+      const c = calcSemesterEdit(editMulai, nilai)
+      if (c) setEditSemester(c)
     }
 
     function calcSemesterEdit(tMulai: string, tSelesai: string): SemesterState | null {
@@ -449,42 +509,31 @@ export default function TahunAjaranPage() {
           !editSemester.genap.mulai  || !editSemester.genap.selesai) {
         setEditError('Pembagian semester belum lengkap.'); return
       }
+      const isi = {
+        nama:                    editNama.trim(),
+        tanggal_mulai:           editMulai,
+        tanggal_selesai:         editSelesai,
+        semester_ganjil_mulai:   editSemester.ganjil.mulai,
+        semester_ganjil_selesai: editSemester.ganjil.selesai,
+        semester_genap_mulai:    editSemester.genap.mulai,
+        semester_genap_selesai:  editSemester.genap.selesai,
+      }
+      if (editAktif && (!taData || !kunciEdit)) return
+      const ditolak = editAktif && taData && kunciEdit
+        ? pesanEditAktif(isi, taData, kunciEdit)
+        : pesanTahunAjaranMendatang(isi, taData, tanggalWIB(new Date()))
+      if (ditolak) { setEditError(ditolak); return }
+
+      // Aktif maupun mendatang diperbarui di barisnya sendiri. Jangan lewat
+      // /api/setup-step: itu jalur setup awal.
       setEditSaving(true)
       const { data: { session } } = await supabase.auth.getSession()
-      let res: Response
-      if (editTarget === 'upcoming') {
-        res = await fetch('/api/tahun-ajaran', {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${session?.access_token ?? ''}` },
-          body: JSON.stringify({
-            id:                      editRecordId,
-            nama:                    editNama.trim(),
-            tanggal_mulai:           editMulai,
-            tanggal_selesai:         editSelesai,
-            semester_ganjil_mulai:   editSemester.ganjil.mulai,
-            semester_ganjil_selesai: editSemester.ganjil.selesai,
-            semester_genap_mulai:    editSemester.genap.mulai,
-            semester_genap_selesai:  editSemester.genap.selesai,
-          }),
-        })
-      } else {
-        res = await fetch('/api/setup-step', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${session?.access_token ?? ''}` },
-          body: JSON.stringify({
-            step: 'tahun_ajaran',
-            data: {
-              nama:                    editNama.trim(),
-              tanggal_mulai:           editMulai,
-              tanggal_selesai:         editSelesai,
-              semester_ganjil_mulai:   editSemester.ganjil.mulai,
-              semester_ganjil_selesai: editSemester.ganjil.selesai,
-              semester_genap_mulai:    editSemester.genap.mulai,
-              semester_genap_selesai:  editSemester.genap.selesai,
-            },
-          }),
-        })
-      }
+      const res = await fetch('/api/tahun-ajaran', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${session?.access_token ?? ''}` },
+        body: JSON.stringify({ id: editRecordId, ...isi }),
+      }).catch(() => null)
+      if (!res) { setEditError('Perubahan gagal disimpan. Periksa koneksi lalu coba lagi.'); setEditSaving(false); return }
       const json = await res.json() as { error?: string }
       if (!res.ok) { setEditError(json.error ?? 'Gagal menyimpan.'); setEditSaving(false); return }
       window.location.reload()
@@ -921,18 +970,19 @@ export default function TahunAjaranPage() {
                 <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr 1fr', gap: '1rem', marginBottom: '1.25rem' }}>
                   <div>
                     <label style={sLabel}>Nama tahun ajaran</label>
-                    <select value={editNama} onChange={e => setEditNama(e.target.value)}
-                      style={{ ...sInput, appearance: 'auto', cursor: 'pointer', fontSize: '1rem', fontWeight: '500', height: 50 }}
+                    <select value={editNama} onChange={e => setEditNama(e.target.value)} disabled={namaTerkunci} aria-label="Nama tahun ajaran"
+                      style={{ ...sInput, appearance: 'auto', cursor: namaTerkunci ? 'not-allowed' : 'pointer', fontSize: '1rem', fontWeight: '500', height: 50, ...(namaTerkunci ? { background: '#F1F5F9' } : {}) }}
                       className="custom-select">
-                      {TAHUN_AJARAN_OPTIONS.map(opt => <option key={opt} value={opt}>{opt}</option>)}
+                      {/* Nama yang tersimpan selalu ada di pilihan, walau di luar daftar tahun terdekat */}
+                      {[...new Set([namaAsal, ...TAHUN_AJARAN_OPTIONS])].filter(Boolean).map(opt => <option key={opt} value={opt}>{opt}</option>)}
                     </select>
                   </div>
                   <div>
                     <label style={sLabel}>Tanggal mulai</label>
                     <div style={{ position: 'relative' }}>
-                      <input type="date" value={editMulai}
+                      <input type="date" value={editMulai} disabled={mulaiTerkunci} aria-label="Tanggal mulai"
                         onChange={e => { setEditMulai(e.target.value); const c = calcSemesterEdit(e.target.value, editSelesai); if (c) setEditSemester(c) }}
-                        style={{ ...sInput, paddingRight: '2.5rem', fontSize: '1rem', fontWeight: '500', color: editMulai ? 'var(--text-dark)' : '#6F788A' }}
+                        style={{ ...sInput, paddingRight: '2.5rem', fontSize: '1rem', fontWeight: '500', color: editMulai ? 'var(--text-dark)' : '#6F788A', ...(mulaiTerkunci ? { background: '#F1F5F9', cursor: 'not-allowed' } : {}) }}
                         className="custom-date-input" />
                       <Image src="/icons/IconDate2.png" width={20} height={20} alt="" style={{ position: 'absolute', right: 10, top: '50%', transform: 'translateY(-50%)', pointerEvents: 'none' }} />
                     </div>
@@ -940,14 +990,20 @@ export default function TahunAjaranPage() {
                   <div>
                     <label style={sLabel}>Tanggal selesai</label>
                     <div style={{ position: 'relative' }}>
-                      <input type="date" value={editSelesai}
-                        onChange={e => { setEditSelesai(e.target.value); const c = calcSemesterEdit(editMulai, e.target.value); if (c) setEditSemester(c) }}
+                      <input type="date" value={editSelesai} disabled={tungguKunci} aria-label="Tanggal selesai"
+                        onChange={e => ubahEditSelesai(e.target.value)}
                         style={{ ...sInput, paddingRight: '2.5rem', fontSize: '1rem', fontWeight: '500', color: editSelesai ? 'var(--text-dark)' : '#6F788A' }}
                         className="custom-date-input" />
                       <Image src="/icons/IconDate2.png" width={20} height={20} alt="" style={{ position: 'absolute', right: 10, top: '50%', transform: 'translateY(-50%)', pointerEvents: 'none' }} />
                     </div>
                   </div>
                 </div>
+
+                {catatanKunci.length > 0 && (
+                  <ul style={{ margin: '0 0 1.25rem', padding: '0.65rem 0.9rem 0.65rem 2rem', background: '#F1F5F9', borderRadius: 8, fontSize: '0.8rem', color: '#475569', lineHeight: 1.55, listStyle: 'disc' }}>
+                    {catatanKunci.map(c => <li key={c}>{c}</li>)}
+                  </ul>
+                )}
 
                 {/* Pembagian semester */}
                 <div style={{ marginBottom: '1.5rem' }}>
@@ -1022,8 +1078,8 @@ export default function TahunAjaranPage() {
                   style={{ ...sBtnSecondary, padding: '0.55rem 1.25rem' }}>
                   Batal
                 </button>
-                <button onClick={handleSimpanEdit} disabled={editSaving}
-                  style={{ ...sBtnPrimary, display: 'flex', alignItems: 'center', gap: 6, opacity: editSaving ? 0.6 : 1 }}>
+                <button onClick={handleSimpanEdit} disabled={editSaving || tungguKunci}
+                  style={{ ...sBtnPrimary, display: 'flex', alignItems: 'center', gap: 6, opacity: editSaving || tungguKunci ? 0.6 : 1 }}>
                   <Save size={14} /> {editSaving ? 'Menyimpan...' : 'Simpan Perubahan'}
                 </button>
               </div>

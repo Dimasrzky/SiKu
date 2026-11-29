@@ -15,6 +15,7 @@ import { buildPesanTagihanText, buildWaMeLink } from '@/lib/templates/waTagihan'
 import { batasJatuhTempo, lewatJatuhTempo, statusEfektif, tanpaKewajiban } from '@/lib/statusTagihan'
 import { periodeIndex, TA_PERIODE_SELECT, type PeriodeTahunAjaran } from '@/lib/komponenTagihan'
 import { pesanPenahanTerbit, statusPenerbitan } from '@/lib/statusPenerbitan'
+import { tunggakanTahunSebelumnya } from '@/lib/metrikLaporan'
 import { sisaTagihan, tunggakanSebelum } from '@/lib/tagihanTertagih'
 import { bacaPilihanTersimpan, bagiPerUnit, tagihanBukti } from '@/lib/rincianKomponen'
 import { usePengingat } from '@/lib/usePengingat'
@@ -161,6 +162,8 @@ interface DashData {
   totalKelas:        number
   tahunAjaranNama:   string
   totalTunggakan:    number
+  /** Di luar totalTunggakan: sisa tagihan dari sebelum tahun ajaran aktif */
+  tunggakanTahunLama: number
   siswaBelumBayar:   number
   totalSiswaRef:     number
   lunasRef:          number
@@ -326,22 +329,24 @@ async function loadDashData(sid: string, siswaTotal: number): Promise<DashData> 
 
   const [
     { count: kelasCount },
-    { data: tagihanRaw },
+    { data: tagihanRaw, error: tagihanGalat },
     { data: beasiswaRaw },
     { data: paketRaw },
     { data: taData },
     { data: verifikasiRaw },
-    { data: pembayaranRaw },
+    { data: pembayaranRaw, error: pembayaranGalat },
     { data: rincianBulanIni },
     terbitRes,
     { count: tanpaWaCount },
   ] = await Promise.all([
     supabase.from('kelas').select('id', { count: 'exact', head: true }),
-    supabase
+    // Semua tagihan, tahun ajaran mana pun. Diambil bertahap seperti di Laporan: satu
+    // permintaan terpotong diam-diam di 1000 baris, dan semua angka tunggakan jadi kurang.
+    ambilSemua<TagihanRaw>((dari, sampai) => supabase
       .from('tagihan')
       .select('id, status, total_nominal, bulan, tahun, jatuh_tempo, siswa_id, payment_token, siswa:siswa_id(id, nama, nis, no_wa, nama_wali, status, kelas:kelas_id(id, nama, warna, jenjang))')
       .eq('sekolah_id', sid)
-      .limit(2000),
+      .order('id').range(dari, sampai)),
     supabase
       .from('beasiswa')
       .select('jenis_potongan, persen, nominal, beasiswa_komponen(komponen_id), beasiswa_siswa(siswa_id, berlaku_sampai)')
@@ -357,7 +362,9 @@ async function loadDashData(sid: string, siswaTotal: number): Promise<DashData> 
       .eq('sekolah_id', sid).eq('status', 'menunggu').limit(2000),
     // Cicilan yang sudah masuk harus dikurangkan dari tunggakan — tanpa ini tagihan
     // yang sudah dibayar sebagian tetap terhitung penuh dan angkanya menggelembung
-    supabase.from('pembayaran').select('tagihan_id, jumlah').eq('sekolah_id', sid).limit(5000),
+    ambilSemua<{ tagihan_id: string; jumlah: number }>((dari, sampai) => supabase
+      .from('pembayaran').select('tagihan_id, jumlah').eq('sekolah_id', sid)
+      .order('id').range(dari, sampai)),
     // Rincian tagihan bulan ini, untuk menghitung potongan beasiswa yang benar-benar
     // diberikan. Diambil bertahap supaya tidak terpotong di batas baris PostgREST.
     ambilSemua<RincianTagihanRaw>((dari, sampai) => supabase
@@ -372,9 +379,13 @@ async function loadDashData(sid: string, siswaTotal: number): Promise<DashData> 
       .eq('sekolah_id', sid).eq('status', 'aktif').or('no_wa.is.null,no_wa.eq.""'),
   ])
 
+  // Lengkap atau gagal: data yang terpotong menampilkan tunggakan yang terlalu kecil
+  // (tagihan kurang) atau terlalu besar (pembayaran kurang). Pemanggil menampilkan galatnya.
+  if (tagihanGalat || pembayaranGalat) throw new Error('Data tagihan dashboard gagal dimuat.')
+
   // Tagihan Rp 0 (beasiswa penuh) dibaca lunas oleh semua hitungan di bawah —
   // barisnya berstatus belum_bayar selamanya karena memang tidak ada yang dibayar
-  const allTagihan = ((tagihanRaw ?? []) as TagihanRaw[])
+  const allTagihan = tagihanRaw
     .map(t => (tanpaKewajiban(t.total_nominal) ? { ...t, status: 'lunas' as const } : t))
   const bsProgs    = (beasiswaRaw ?? []) as BeasiswaProgRaw[]
   const pakets     = (paketRaw ?? []) as unknown as PaketKomposisiRaw[]
@@ -427,7 +438,7 @@ async function loadDashData(sid: string, siswaTotal: number): Promise<DashData> 
   // Batas jatuh tempo dan sisa-setelah-dibayar mengikuti halaman laporan &
   // tagihan aktif supaya ketiganya menampilkan angka yang sama.
   const dibayarPerTagihan = new Map<string, number>()
-  for (const p of ((pembayaranRaw ?? []) as { tagihan_id: string; jumlah: number }[])) {
+  for (const p of pembayaranRaw) {
     dibayarPerTagihan.set(p.tagihan_id, (dibayarPerTagihan.get(p.tagihan_id) ?? 0) + p.jumlah)
   }
 
@@ -450,19 +461,29 @@ async function loadDashData(sid: string, siswaTotal: number): Promise<DashData> 
   // 3 Okt 2026), dan tagihan bulan ini yang belum dibayar sama sekali setelah jatuh
   // tempo. Cicilan bulan berjalan tetap berstatus Cicilan, bukan Menunggak.
   const periodeIni = periodeIndex(bulanIni, tahunIni)
-  const tunggakanRows = allTagihan
-    .filter(t => dalamPeriodeAktif(t.bulan, t.tahun))
+  const tagihanTerbayar = allTagihan
     .map(t => ({ ...t, is_alumni: t.siswa?.status === 'alumni', terbayar: dibayarPerTagihan.get(t.id) ?? 0 }))
+  // Tunggakan dari tahun ajaran mana pun
+  const semuaTunggakan = tagihanTerbayar
     .filter(t => periodeIndex(t.bulan, t.tahun) < periodeIni
       ? tunggakanSebelum(t, periodeIni, now)
       : statusEfektif(t.status, lewatJatuhTempo(t, now), t.is_alumni, t.total_nominal) === 'menunggak')
     .map(t => ({ ...t, sisa: sisaTagihan(t) }))
     .filter(t => t.sisa > 0)
+  // Hanya tahun ajaran aktif — dasar grafik tren, seperti kartu totalnya
+  const tunggakanRows = semuaTunggakan.filter(t => dalamPeriodeAktif(t.bulan, t.tahun))
 
-  // Jumlah siswa menunggak dihitung dari SEMUA tagihan menunggak, termasuk bulan ini
-  // yang sudah lewat jatuh tempo — sama dengan isi filter Menunggak di Tagihan Aktif,
-  // tujuan tautan "Ingatkan sekarang".
-  const siswaMenunggak = new Set(tunggakanRows.map(t => t.siswa_id)).size
+  // Jumlah siswa menunggak = isi filter Menunggak di Tagihan Aktif, tujuan tautan "Ingatkan
+  // sekarang" (keputusan user 29 Nov 2026): tunggakan dari tahun ajaran MANA PUN, termasuk
+  // bulan ini yang sudah lewat jatuh tempo, untuk siswa yang punya tagihan bulan ini —
+  // tabel di sana hanya berisi mereka. Sebelum tagihan bulan ini terbit (halaman itu
+  // menerbitkannya saat dibuka), semua siswa yang belum lulus dihitung.
+  const siswaBulanIni  = new Set(tagihanIni.map(t => t.siswa_id))
+  const tunggakanSiswa = semuaTunggakan.filter(t => siswaBulanIni.size > 0 ? siswaBulanIni.has(t.siswa_id) : !t.is_alumni)
+  const siswaMenunggak = new Set(tunggakanSiswa.map(t => t.siswa_id)).size
+
+  // Baris di bawah kartu Total Tunggakan Aktif, di luar totalnya — sama dengan di Laporan
+  const tunggakanTahunLama = tunggakanTahunSebelumnya(tagihanTerbayar, taPeriode, now)
 
   // "Total Tunggakan Aktif" = sisa tagihan tahun ajaran aktif yang belum lunas: semua
   // tagihan bulan-bulan lalu (sudah jatuh tempo atau belum, mis. tagihan Oktober yang
@@ -613,7 +634,7 @@ async function loadDashData(sid: string, siswaTotal: number): Promise<DashData> 
   if (siswaMenunggak > 0) insights.push({
     id: 'tunggakan-lama', level: 'merah',
     judul: 'Tunggakan kritis',
-    desc: `${tunggakanRows.length} tagihan sudah lewat jatuh tempo dan belum lunas.`,
+    desc: `${tunggakanSiswa.length} tagihan sudah lewat jatuh tempo dan belum lunas.`,
     sub: `${siswaMenunggak} siswa berstatus menunggak.`,
     actionLabel: 'Kirim Pengingat', actionHref: '/tagihan/aktif?status=menunggak',
   })
@@ -764,6 +785,7 @@ async function loadDashData(sid: string, siswaTotal: number): Promise<DashData> 
     totalKelas:         kelasCount ?? 0,
     tahunAjaranNama:    (taData as { nama: string } | null)?.nama ?? '-',
     totalTunggakan,
+    tunggakanTahunLama,
     siswaBelumBayar,
     totalSiswaRef,
     lunasRef,
@@ -1216,7 +1238,7 @@ export default function DashboardPage() {
           .then(d => { setData(d); setLastUpd(new Date()) })
           .catch(() => setData({
             totalSiswaAktif: total, totalKelas: 0, tahunAjaranNama: '-',
-            totalTunggakan: 0, siswaBelumBayar: 0, totalSiswaRef: total,
+            totalTunggakan: 0, tunggakanTahunLama: 0, siswaBelumBayar: 0, totalSiswaRef: total,
             lunasRef: 0, siswaMenunggak: 0,
             terkumpulIni: 0,
             terkumpulLalu: 0, targetIni: 0, belumBayarNominal: 0,
@@ -1542,6 +1564,13 @@ export default function DashboardPage() {
             <div style={{ fontSize: '3rem', fontWeight: 800, color: 'var(--navy-dark)', lineHeight: 1.5, marginBottom: '0.6rem', letterSpacing: '-0.02em', borderBottom: '5px solid #1A2C4E', paddingBottom: '0.25rem', display: 'inline-block' }}>
               {rpFull(d?.totalTunggakan ?? 0)}
             </div>
+
+            {/* Di luar total di atas, yang hanya memuat tahun ajaran aktif */}
+            {(d?.tunggakanTahunLama ?? 0) > 0 && (
+              <div style={{ fontSize: '1rem', fontWeight: 500, color: '#1A2C4E', marginBottom: '0.35rem' }}>
+                Tunggakan tahun ajaran sebelumnya: <strong style={{ whiteSpace: 'nowrap' }}>{rpFull(d?.tunggakanTahunLama ?? 0)}</strong>
+              </div>
+            )}
 
             <div style={{ display: 'flex', alignItems: 'center', gap: '2rem', flexWrap: 'wrap', position: 'relative', top: 8 }}>
               <span style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: '1rem', fontWeight: 500, color: '#1A2C4E' }}>

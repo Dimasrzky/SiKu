@@ -5,7 +5,7 @@ import { Blok, BlokTeks, KepalaHalaman, KerangkaHalaman, LEBAR_NAMA, giliran } f
 // Kerangka Pembayaran — meniru app/(dashboard)/pembayaran/page.tsx: kartu ringkasan
 // periode (tiga kartu) dan tabel transaksi. Ubah bersama halamannya.
 
-const KOLOM = ['Tanggal', 'Nama', 'Kelas', 'Nominal', 'Metode', 'Ke-', 'Status'] as const
+const KOLOM = ['Tanggal', 'Nama', 'Kelas', 'Nominal', 'Metode', 'Ke-', 'Status', 'Detail'] as const
 const sSel: CSSProperties = { padding: '0.7rem 0.875rem' }
 const sKartu: CSSProperties = { background: '#fff', borderRadius: 12, padding: '1.25rem', border: '1px solid #F1F5F9', boxShadow: '0 2px 10px #3244736e' }
 const sLabel: CSSProperties = { fontSize: '1rem', fontWeight: 600, color: '#94A3B8' }
@@ -80,7 +80,7 @@ export const SkeletonPembayaran = () => (
         <Blok lebar={400} tinggi={40} sudut={8} style={{ marginLeft: 'auto', maxWidth: '100%' }} />
       </div>
       <div style={{ overflowX: 'auto', padding: '0 1rem' }}>
-        <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: 720 }}>
+        <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: 790 }}>
           <thead>
             <tr style={{ background: '#1A2C4E' }}>
               {KOLOM.map((h, i) => (
@@ -109,6 +109,8 @@ export const SkeletonPembayaran = () => (
                   <Blok lebar={96} tinggi={10} style={{ marginTop: 5 }} />
                 </td>
                 <td style={sSel}><Blok lebar={giliran([70, 84, 62], i)} tinggi={23} sudut={20} /></td>
+                {/* Tombol mata */}
+                <td style={{ padding: '0.7rem 1rem' }}><Blok lebar={30} tinggi={30} sudut={8} /></td>
               </tr>
             ))}
           </tbody>

@@ -47,10 +47,22 @@ export async function POST(req: NextRequest) {
       semester_genap_mulai: string; semester_genap_selesai: string
     }
 
-    await supabaseAdmin.from('tahun_ajaran').delete().eq('sekolah_id', profile.sekolah_id).eq('is_aktif', true)
+    // Hanya untuk setup awal. Sesudah langkah ini selesai, tahun ajaran diubah lewat
+    // /api/tahun-ajaran, yang menjaga nama, tanggal, dan penanda kenaikan kelasnya.
+    const { data: setup, error: setupError } = await supabaseAdmin
+      .from('pengaturan')
+      .select('setup_steps')
+      .eq('sekolah_id', profile.sekolah_id)
+      .maybeSingle()
+    if (setupError) return NextResponse.json({ error: 'Status setup gagal dimuat. Coba lagi.' }, { status: 500 })
+    if ((setup?.setup_steps as Record<string, unknown> | null | undefined)?.['tahun_ajaran'] === true) {
+      return NextResponse.json({ error: 'Tahun ajaran sudah dibuat. Muat ulang halaman, lalu ubah lewat tombol Edit.' }, { status: 409 })
+    }
 
-    const { error: taError } = await supabaseAdmin.from('tahun_ajaran').insert({
-      sekolah_id: profile.sekolah_id,
+    // Tidak pernah menghapus: kalau barisnya sudah ada (simpan sebelumnya berhenti di
+    // tengah), baris itu yang diperbarui. Dulu dihapus lalu dibuat ulang, sehingga tagihan
+    // dan penanda kenaikan kelas terputus darinya (lihat lib/tahunAjaran).
+    const isi = {
       nama,
       tanggal_mulai,
       tanggal_selesai,
@@ -58,8 +70,22 @@ export async function POST(req: NextRequest) {
       semester_ganjil_selesai,
       semester_genap_mulai,
       semester_genap_selesai,
-      is_aktif: true,
-    })
+    }
+    const { data: ada, error: adaError } = await supabaseAdmin
+      .from('tahun_ajaran')
+      .select('id')
+      .eq('sekolah_id', profile.sekolah_id)
+      .eq('is_aktif', true)
+      .limit(1)
+      .maybeSingle()
+    if (adaError) return NextResponse.json({ error: 'Tahun ajaran gagal dimuat. Coba lagi.' }, { status: 500 })
+
+    const { error: taError } = ada
+      ? await supabaseAdmin.from('tahun_ajaran')
+          .update({ ...isi, updated_at: new Date().toISOString() })
+          .eq('id', ada.id).eq('sekolah_id', profile.sekolah_id)
+      : await supabaseAdmin.from('tahun_ajaran')
+          .insert({ ...isi, sekolah_id: profile.sekolah_id, is_aktif: true })
 
     if (taError) return NextResponse.json({ error: taError.message ?? 'Gagal simpan tahun ajaran' }, { status: 500 })
   }

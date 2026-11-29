@@ -1,15 +1,17 @@
 'use client'
 
-import { useState, useEffect, useMemo } from 'react'
+import { Suspense, useState, useEffect, useMemo } from 'react'
+import { useRouter, useSearchParams } from 'next/navigation'
 import {
-  Search, Banknote, ChevronDown, CreditCard, X,
+  Search, Banknote, ChevronDown, CreditCard, X, Eye, History,
   CheckCircle2, Wallet, Building2, QrCode, TrendingUp,
 } from 'lucide-react'
 import { supabase } from '@/lib/supabase'
 import { ambilPerPotong, ambilSemua } from '@/lib/ambilSemua'
 import { TA_PERIODE_SELECT, type PeriodeTahunAjaran } from '@/lib/komponenTagihan'
 import { muatRingkasanPeriode, RINGKASAN_PERIODE_KOSONG, type RingkasanPeriode } from '@/lib/ringkasanPeriode'
-import { bacaAlokasi, bacaPilihanTersimpan, labelUnit } from '@/lib/rincianKomponen'
+import { bacaPilihanTersimpan, type UnitBayar } from '@/lib/rincianKomponen'
+import { ModalDetailPembayaran } from '@/components/pembayaran/ModalDetailPembayaran'
 import { SkeletonPembayaran } from '@/components/skeleton/SkeletonPembayaran'
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -66,7 +68,7 @@ interface PembayaranRecord {
   alokasi:      unknown
 }
 
-/** Satu pembayaran yang masuk bulan ini, beserta tagihannya (bulan apa pun) */
+/** Satu pembayaran beserta tagihannya (bulan apa pun) */
 interface RiwayatBayar {
   pembayaran: PembayaranRecord
   tagihan:    TagihanRow
@@ -78,7 +80,45 @@ interface RiwayatBayar {
   count:      number
 }
 
-const SELECT_TAGIHAN = 'id, total_nominal, status, bulan, tahun, siswa:siswa_id(id, nama, nis, no_wa, kelas:kelas_id(id, nama, warna, jenjang))'
+type BayarTagihan = Pick<PembayaranRecord, 'id' | 'tagihan_id' | 'jumlah' | 'tanggal_bayar'>
+
+/**
+ * Seluruh riwayat satu siswa, semua bulan — tautan "Lihat semua" di Tagihan Aktif
+ * (/pembayaran?siswa_id=…)
+ */
+interface RiwayatSiswa {
+  siswaId: string
+  /** null = siswa tidak ada di sekolah ini */
+  nama:    string | null
+  gagal:   boolean
+  riwayat: RiwayatBayar[]
+}
+
+const SELECT_TAGIHAN    = 'id, total_nominal, status, bulan, tahun, siswa:siswa_id(id, nama, nis, no_wa, kelas:kelas_id(id, nama, warna, jenjang))'
+const SELECT_PEMBAYARAN = 'id, tagihan_id, jumlah, metode, tanggal_bayar, catatan, alokasi'
+
+/** `semuaBayar` = seluruh pembayaran tagihan-tagihan itu, dasar "Pembayaran ke-" dan pelunasnya */
+function susunRiwayat(
+  masuk:      PembayaranRecord[],
+  tagihanPer: Map<string, TagihanRow>,
+  semuaBayar: BayarTagihan[],
+): RiwayatBayar[] {
+  const bayarPer = new Map<string, BayarTagihan[]>()
+  for (const p of semuaBayar) bayarPer.set(p.tagihan_id, [...(bayarPer.get(p.tagihan_id) ?? []), p])
+  return masuk.flatMap(p => {
+    const t = tagihanPer.get(p.tagihan_id)
+    if (!t) return []
+    const urut = [...(bayarPer.get(p.tagihan_id) ?? [p])]
+      .sort((a, b) => a.tanggal_bayar.localeCompare(b.tanggal_bayar) || a.id.localeCompare(b.id))
+    const ke = Math.max(1, urut.findIndex(x => x.id === p.id) + 1)
+    return [{
+      pembayaran: p, tagihan: t, ke,
+      terakhir:  ke === urut.length,
+      paidTotal: urut.reduce((s, x) => s + x.jumlah, 0),
+      count:     urut.length,
+    }]
+  })
+}
 
 /** Awal bulan menurut jam browser (WIB untuk sekolah) — sama dengan ekspor transaksi Laporan */
 const awalBulan = (bulan: number, tahun: number) => new Date(tahun, bulan - 1, 1).toISOString()
@@ -124,8 +164,10 @@ interface DisplayRow {
   effectiveStatus: EffectiveStatus
   tanggal:         string | null
   tagihan_status:  TagihanRow['status']
-  /** Komponen yang dibayar, mis. "SPP Oktober 2026, Buku September 2026" */
-  komponen:        string | null
+  /** pembayaran.alokasi — komponen yang dibayar, dibaca tombol mata */
+  alokasi:         unknown
+  /** Komponen pilihan wali di bukti yang belum diverifikasi; null = tanpa pilihan */
+  pilihan:         UnitBayar[] | null
   /** Bukti cicilan dari wali yang belum diverifikasi */
   cicilan:         { totalDipilih: number; rencana: string | null; catatan: string | null } | null
 }
@@ -167,7 +209,21 @@ function SelectArrow() {
 
 // ── Page ──────────────────────────────────────────────────────────────────────
 
+// useSearchParams wajib berada di bawah batas Suspense, kalau tidak build gagal
+// saat Next mencoba melakukan prerender statis halaman ini.
 export default function PembayaranPage() {
+  return (
+    <Suspense fallback={<SkeletonPembayaran />}>
+      <PembayaranContent />
+    </Suspense>
+  )
+}
+
+function PembayaranContent() {
+  const router  = useRouter()
+  // Terisi = riwayat satu siswa saja, semua bulan; kosong = riwayat bulan ini semua siswa
+  const siswaId = useSearchParams().get('siswa_id') ?? ''
+
   const now = new Date()
 
   const [sekolahId,      setSekolahId]      = useState('')
@@ -176,6 +232,7 @@ export default function PembayaranPage() {
   const [tagihan,        setTagihan]        = useState<TagihanRow[]>([])
   // Uang yang masuk bulan ini menurut tanggal bayarnya — riwayat transaksi halaman ini
   const [riwayat,        setRiwayat]        = useState<RiwayatBayar[]>([])
+  const [riwayatSiswa,   setRiwayatSiswa]   = useState<RiwayatSiswa | null>(null)
   const [verifMenunggu,  setVerifMenunggu]  = useState<VerifikasiMenungguRow[]>([])
   const [muatUlang,      setMuatUlang]      = useState(0)
   const [lastMonthTotal, setLastMonthTotal] = useState(0)
@@ -187,6 +244,9 @@ export default function PembayaranPage() {
   const [filterMetode,   setFilterMetode]   = useState('semua')
   const [currentPage,    setCurrentPage]    = useState(1)
   const PAGE_SIZE = 10
+
+  // Baris yang dibuka lewat tombol mata
+  const [detail,       setDetail]       = useState<DisplayRow | null>(null)
 
   // Modal state
   const [modal,        setModal]        = useState<DisplayRow | null>(null)
@@ -255,7 +315,7 @@ export default function PembayaranPage() {
         // tunggakan Agustus yang dibayar Oktober hilang begitu buktinya diverifikasi.
         ambilSemua<PembayaranRecord>((dari, sampai) => supabase
           .from('pembayaran')
-          .select('id, tagihan_id, jumlah, metode, tanggal_bayar, catatan, alokasi')
+          .select(SELECT_PEMBAYARAN)
           .eq('sekolah_id', sekolahId)
           .gte('tanggal_bayar', awalIni)
           .lt('tanggal_bayar', awalDepan)
@@ -289,7 +349,7 @@ export default function PembayaranPage() {
           .range(dari, sampai)),
         // Seluruh pembayaran tagihan itu, juga yang masuk bulan lain — untuk "Pembayaran ke-"
         // dan apakah pembayaran ini yang melunasinya
-        ambilPerPotong<{ id: string; tagihan_id: string; jumlah: number; tanggal_bayar: string }>(idTagihan, (ids, dari, sampai) => supabase
+        ambilPerPotong<BayarTagihan>(idTagihan, (ids, dari, sampai) => supabase
           .from('pembayaran')
           .select('id, tagihan_id, jumlah, tanggal_bayar')
           .in('tagihan_id', ids)
@@ -299,21 +359,7 @@ export default function PembayaranPage() {
       if (cancelled) return
       for (const t of lainRes.data) tagihanPer.set(t.id, t)
 
-      const bayarPer = new Map<string, { id: string; jumlah: number; tanggal_bayar: string }[]>()
-      for (const p of semuaBayarRes.data) bayarPer.set(p.tagihan_id, [...(bayarPer.get(p.tagihan_id) ?? []), p])
-      const riwayatList: RiwayatBayar[] = masuk.flatMap(p => {
-        const t = tagihanPer.get(p.tagihan_id)
-        if (!t) return []
-        const urut = [...(bayarPer.get(p.tagihan_id) ?? [p])]
-          .sort((a, b) => a.tanggal_bayar.localeCompare(b.tanggal_bayar) || a.id.localeCompare(b.id))
-        const ke = Math.max(1, urut.findIndex(x => x.id === p.id) + 1)
-        return [{
-          pembayaran: p, tagihan: t, ke,
-          terakhir:  ke === urut.length,
-          paidTotal: urut.reduce((s, x) => s + x.jumlah, 0),
-          count:     urut.length,
-        }]
-      })
+      const riwayatList = susunRiwayat(masuk, tagihanPer, semuaBayarRes.data)
 
       const ringkasan = await ringkasanPromise
 
@@ -330,6 +376,49 @@ export default function PembayaranPage() {
     return () => { cancelled = true }
   }, [sekolahId, bulan, tahun, muatUlang])
 
+  // Seluruh riwayat satu siswa — lewat tagihannya, bukan bulan ini saja: tautannya
+  // bertuliskan "Lihat semua"
+  useEffect(() => {
+    if (!sekolahId || !siswaId) return
+    let batal = false
+    const muat = async () => {
+      const [siswaRes, tagihanRes] = await Promise.all([
+        supabase.from('siswa').select('id, nama').eq('id', siswaId).eq('sekolah_id', sekolahId).maybeSingle(),
+        ambilSemua<TagihanRow>((dari, sampai) => supabase
+          .from('tagihan')
+          .select(SELECT_TAGIHAN)
+          .eq('sekolah_id', sekolahId)
+          .eq('siswa_id', siswaId)
+          .order('id')
+          .range(dari, sampai)),
+      ])
+      const bayarRes = await ambilPerPotong<PembayaranRecord>(tagihanRes.data.map(t => t.id), (ids, dari, sampai) => supabase
+        .from('pembayaran')
+        .select(SELECT_PEMBAYARAN)
+        .in('tagihan_id', ids)
+        .order('id')
+        .range(dari, sampai))
+      if (batal) return
+      // Lengkap atau gagal: riwayat yang terpotong terbaca seolah pembayarannya tidak ada
+      const gagal = !!(siswaRes.error ?? tagihanRes.error ?? bayarRes.error)
+      setRiwayatSiswa({
+        siswaId, gagal,
+        nama:    (siswaRes.data as { nama: string } | null)?.nama ?? null,
+        riwayat: gagal ? [] : susunRiwayat(bayarRes.data, new Map(tagihanRes.data.map(t => [t.id, t])), bayarRes.data),
+      })
+    }
+    muat()
+    return () => { batal = true }
+  }, [sekolahId, siswaId, muatUlang])
+
+  // Hasil untuk siswa sebelumnya diabaikan selama siswa yang sekarang masih dimuat
+  const dataSiswa = siswaId && riwayatSiswa?.siswaId === siswaId ? riwayatSiswa : null
+
+  const tampilkanSemuaSiswa = () => {
+    setCurrentPage(1)
+    router.replace('/pembayaran')
+  }
+
   // ── Build display rows ────────────────────────────────────────────────────
 
   const { displayRows, kelasList } = useMemo(() => {
@@ -337,6 +426,7 @@ export default function PembayaranPage() {
 
     // Baris menunggu verifikasi (bukti transfer dari orang tua, belum diproses admin) — tampil paling atas
     for (const v of verifMenunggu) {
+      if (siswaId && v.siswa?.id !== siswaId) continue
       const kelas   = v.siswa?.kelas
       const pilihan = bacaPilihanTersimpan(v.pilihan)
       rows.push({
@@ -363,15 +453,17 @@ export default function PembayaranPage() {
         effectiveStatus: 'menunggu_verifikasi',
         tanggal:         v.created_at,
         tagihan_status:  'belum_bayar',
-        komponen:        pilihan ? pilihan.map(labelUnit).join(', ') : null,
+        alokasi:         null,
+        pilihan,
         cicilan:         v.jenis === 'cicilan'
           ? { totalDipilih: v.total_dipilih ?? v.nominal_diajukan, rencana: v.rencana_lunas, catatan: v.catatan_wali }
           : null,
       })
     }
 
-    // Satu baris per transaksi yang masuk bulan ini, terbaru dulu
-    const terbaruDulu = [...riwayat].sort((a, b) => b.pembayaran.tanggal_bayar.localeCompare(a.pembayaran.tanggal_bayar))
+    // Satu baris per transaksi, terbaru dulu: yang masuk bulan ini, atau semua milik satu siswa
+    const terbaruDulu = [...(siswaId ? dataSiswa?.riwayat ?? [] : riwayat)]
+      .sort((a, b) => b.pembayaran.tanggal_bayar.localeCompare(a.pembayaran.tanggal_bayar))
     for (const { pembayaran: p, tagihan: t, ke, terakhir, paidTotal, count } of terbaruDulu) {
       const kelas = t.siswa?.kelas
       rows.push({
@@ -393,7 +485,8 @@ export default function PembayaranPage() {
         ke,
         bulan_tagihan:   `${BULAN_NAMES[t.bulan]} ${t.tahun}`,
         tanggal:         p.tanggal_bayar,
-        komponen:        bacaAlokasi(p.alokasi)?.map(a => a.nama_komponen).join(', ') || null,
+        alokasi:         p.alokasi,
+        pilihan:         null,
         cicilan:         null,
       })
     }
@@ -411,7 +504,7 @@ export default function PembayaranPage() {
       )
 
     return { displayRows: rows, kelasList }
-  }, [tagihan, riwayat, verifMenunggu])
+  }, [tagihan, riwayat, verifMenunggu, siswaId, dataSiswa])
 
   // ── Stats ─────────────────────────────────────────────────────────────────
 
@@ -440,15 +533,17 @@ export default function PembayaranPage() {
 
   const filtered = useMemo(() => {
     return displayRows.filter(row => {
-      if (filterKelas !== 'semua' && row.kelas_id !== filterKelas) return false
       if (filterMetode !== 'semua' && row.metode !== filterMetode) return false
+      // Riwayat satu siswa: pilihan kelas dan kotak cari tidak tampil, jadi tidak menyaring
+      if (siswaId) return true
+      if (filterKelas !== 'semua' && row.kelas_id !== filterKelas) return false
       if (search) {
         const q = search.toLowerCase()
         if (!row.siswa_nama.toLowerCase().includes(q) && !(row.siswa_nis ?? '').toLowerCase().includes(q)) return false
       }
       return true
     })
-  }, [displayRows, filterKelas, filterMetode, search])
+  }, [displayRows, filterKelas, filterMetode, search, siswaId])
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE))
   const safePage   = Math.min(currentPage, totalPages)
@@ -495,10 +590,19 @@ export default function PembayaranPage() {
 
   // ── Render ────────────────────────────────────────────────────────────────
 
-  if (loading) return <SkeletonPembayaran />
+  if (loading || (siswaId && !dataSiswa)) return <SkeletonPembayaran />
 
-  // Uang bisa masuk untuk tunggakan sebelum tagihan bulan ini terbit
-  const hasData = tagihan.length > 0 || displayRows.length > 0
+  // Uang bisa masuk untuk tunggakan sebelum tagihan bulan ini terbit. Riwayat satu siswa
+  // tetap tampil tanpa data bulan ini, supaya tombol kembalinya selalu ada.
+  const hasData = tagihan.length > 0 || displayRows.length > 0 || siswaId !== ''
+
+  // Gagal memuat menggantikan seluruh tabel: bukti yang menunggu saja, tanpa pembayarannya,
+  // terbaca seolah siswa ini belum pernah membayar
+  const gagalSiswa  = dataSiswa?.gagal === true
+  const pesanKosong = gagalSiswa ? 'Riwayat siswa ini gagal dimuat. Muat ulang halaman untuk mencoba lagi.'
+    : !dataSiswa || displayRows.length > 0 ? 'Tidak ada data yang sesuai filter.'
+    : dataSiswa.nama === null ? 'Siswa tidak ditemukan.'
+    : `Belum ada pembayaran dari ${dataSiswa.nama}.`
 
   return (
     <div className="dashboard-content">
@@ -628,14 +732,16 @@ export default function PembayaranPage() {
 
             {/* Filter row */}
             <div style={{ display:'flex', gap:'0.6rem', padding:'0.875rem 1rem', borderBottom:'1px solid #F1F5F9', flexWrap:'wrap', alignItems:'center' }}>
-              <div style={{ position:'relative' }}>
-                <select value={filterKelas} onChange={e => { setFilterKelas(e.target.value); setCurrentPage(1) }}
-                  style={{ appearance:'none', background:'#ffffff', border:'1.5px solid #E2E8F0', borderRadius:8, padding:'0.45rem 2rem 0.45rem 0.75rem', fontSize:'0.82rem', fontWeight:600, color:'#0F172A', cursor:'pointer', minWidth:130 }}>
-                  <option value="semua">Semua kelas</option>
-                  {kelasList.map(k => <option key={k.id} value={k.id}>{k.nama}</option>)}
-                </select>
-                <SelectArrow />
-              </div>
+              {!dataSiswa && (
+                <div style={{ position:'relative' }}>
+                  <select value={filterKelas} onChange={e => { setFilterKelas(e.target.value); setCurrentPage(1) }}
+                    style={{ appearance:'none', background:'#ffffff', border:'1.5px solid #E2E8F0', borderRadius:8, padding:'0.45rem 2rem 0.45rem 0.75rem', fontSize:'0.82rem', fontWeight:600, color:'#0F172A', cursor:'pointer', minWidth:130 }}>
+                    <option value="semua">Semua kelas</option>
+                    {kelasList.map(k => <option key={k.id} value={k.id}>{k.nama}</option>)}
+                  </select>
+                  <SelectArrow />
+                </div>
+              )}
 
               <div style={{ position:'relative' }}>
                 <select value={filterMetode} onChange={e => { setFilterMetode(e.target.value); setCurrentPage(1) }}
@@ -646,28 +752,41 @@ export default function PembayaranPage() {
                 <SelectArrow />
               </div>
 
-              <div style={{ position:'relative', marginLeft:'auto' }}>
-                <Search size={15} style={{ position:'absolute', left:10, top:'50%', transform:'translateY(-50%)', color:'#94A3B8' }} />
-                <input
-                  value={search}
-                  onChange={e => { setSearch(e.target.value); setCurrentPage(1) }}
-                  placeholder="Cari nama siswa..."
-                  style={{ width:'100%', minWidth: 400, paddingLeft:32, paddingRight:10, paddingTop:'0.45rem', paddingBottom:'0.45rem', border:'2px solid #b3b7bc', borderRadius:8, fontSize:'0.85rem', outline:'none', boxSizing:'border-box', background:'#ffffff' }}
-                />
-              </div>
+              {dataSiswa ? (
+                <div style={{ display:'flex', alignItems:'center', gap:'0.75rem', flexWrap:'wrap', marginLeft:'auto' }}>
+                  <span style={{ display:'inline-flex', alignItems:'center', gap:7, fontSize:'0.85rem', color:'#475569', fontWeight:500 }}>
+                    <History size={15} color="#1A2C4E" style={{ flexShrink:0 }} />
+                    <span>Riwayat <strong style={{ color:'#1A2C4E' }}>{dataSiswa.nama ?? 'siswa'}</strong>, semua bulan</span>
+                  </span>
+                  <button type="button" onClick={tampilkanSemuaSiswa} className="fp-tekan"
+                    style={{ display:'inline-flex', alignItems:'center', gap:6, background:'#fff', border:'1.5px solid #1A2C4E', borderRadius:8, padding:'0.4rem 0.75rem', fontSize:'0.8rem', fontWeight:700, color:'#1A2C4E', cursor:'pointer', fontFamily:'inherit', whiteSpace:'nowrap' }}>
+                    <X size={14} /> Tampilkan semua siswa
+                  </button>
+                </div>
+              ) : (
+                <div style={{ position:'relative', marginLeft:'auto' }}>
+                  <Search size={15} style={{ position:'absolute', left:10, top:'50%', transform:'translateY(-50%)', color:'#94A3B8' }} />
+                  <input
+                    value={search}
+                    onChange={e => { setSearch(e.target.value); setCurrentPage(1) }}
+                    placeholder="Cari nama siswa..."
+                    style={{ width:'100%', minWidth: 400, paddingLeft:32, paddingRight:10, paddingTop:'0.45rem', paddingBottom:'0.45rem', border:'2px solid #b3b7bc', borderRadius:8, fontSize:'0.85rem', outline:'none', boxSizing:'border-box', background:'#ffffff' }}
+                  />
+                </div>
+              )}
             </div>
 
             {/* Table */}
-            {filtered.length === 0 ? (
+            {gagalSiswa || filtered.length === 0 ? (
               <div style={{ padding:'3rem', textAlign:'center', color:'#94A3B8', fontSize:'0.875rem' }}>
-                Tidak ada data yang sesuai filter.
+                {pesanKosong}
               </div>
             ) : (
               <div style={{ overflowX:'auto', padding:'0 1rem' }}>
-                <table style={{ width:'100%', borderCollapse:'collapse', minWidth:720 }}>
+                <table style={{ width:'100%', borderCollapse:'collapse', minWidth:790 }}>
                   <thead>
                     <tr style={{ background:'#1A2C4E' }}>
-                      {(['Tanggal', 'Nama', 'Kelas', 'Nominal', 'Metode', 'Ke-', 'Status'] as const).map((h, i, arr) => (
+                      {(['Tanggal', 'Nama', 'Kelas', 'Nominal', 'Metode', 'Ke-', 'Status', 'Detail'] as const).map((h, i, arr) => (
                         <th key={h} style={{ padding:'0.5rem 1rem', textAlign:'left', fontSize:'0.75rem', fontWeight:700, color:'#fff', whiteSpace:'nowrap', borderRadius: i === 0 ? '8px 0 0 8px' : i === arr.length - 1 ? '0 8px 8px 0' : undefined }}>
                           {h}
                         </th>
@@ -741,6 +860,13 @@ export default function PembayaranPage() {
                             </span>
                           </td>
 
+                          <td style={{ padding:'0.7rem 1rem' }}>
+                            <button type="button" onClick={() => setDetail(row)}
+                              title="Lihat komponen yang dibayar" aria-label={`Lihat komponen yang dibayar ${row.siswa_nama}`} className="fp-tekan"
+                              style={{ width:30, height:30, display:'flex', alignItems:'center', justifyContent:'center', background:'none', border:'1px solid #E2E8F0', borderRadius:8, cursor:'pointer', color:'#64748B', padding:0 }}>
+                              <Eye size={14} />
+                            </button>
+                          </td>
                         </tr>
                       )
                     })}
@@ -782,6 +908,28 @@ export default function PembayaranPage() {
             )}
           </div>
         </>
+      )}
+
+      {/* ── Detail komponen yang dibayar (tombol mata) ─────────────────────── */}
+      {detail && (
+        <ModalDetailPembayaran
+          key={detail.key}
+          onTutup={() => setDetail(null)}
+          detail={{
+            tagihanId:    detail.tagihan_id,
+            siswa:        { nama: detail.siswa_nama, nis: detail.siswa_nis, kelas: detail.kelas_nama, warna: detail.kelas_warna, inisial: getInitials(detail.siswa_nama) },
+            bulanTagihan: detail.bulan_tagihan,
+            ke:           detail.ke,
+            tanggal:      detail.tanggal,
+            metode:       detail.metode ? METODE_BADGE[detail.metode]?.label ?? detail.metode : null,
+            nominal:      detail.nominal,
+            tagihanTotal: detail.tagihan_total,
+            alokasi:      detail.alokasi,
+            menunggu:     detail.effectiveStatus === 'menunggu_verifikasi'
+              ? { pilihan: detail.pilihan, totalDipilih: detail.cicilan?.totalDipilih ?? detail.nominal }
+              : null,
+          }}
+        />
       )}
 
       {/* ── Modal Catat Pembayaran ─────────────────────────────────────────── */}
