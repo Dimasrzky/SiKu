@@ -452,11 +452,12 @@ export default function DaftarSiswaPage() {
   }
 
   const handleManualSave = async () => {
-    if (!mNama.trim() || !mNis.trim() || !mKelasId || !mNamaWali.trim() || !mNoWa.trim()) {
-      setMError('Semua field wajib diisi.'); return
+    // Nama orang tua dan nomor WA boleh menyusul lewat Edit
+    if (!mNama.trim() || !mNis.trim() || !mKelasId) {
+      setMError('Nama, NIS, dan Kelas wajib diisi.'); return
     }
     if (mNisError) return
-    if (!/^\d+$/.test(mNoWa.trim())) { setMNoWaError('Nomor WhatsApp hanya boleh berisi angka.'); return }
+    if (mNoWa.trim() && !/^\d+$/.test(mNoWa.trim())) { setMNoWaError('Nomor WhatsApp hanya boleh berisi angka.'); return }
     setMNoWaError(''); setMSaving(true); setMError('')
 
     const { data: { session } } = await supabase.auth.getSession()
@@ -1438,17 +1439,20 @@ function ModalContent({ sekolahId, kelasList, mNama, setMNama, mNis, setMNis, mK
 
         {/* Separator + Informasi Orang Tua */}
         <div style={{ borderTop: '3.5px solid var(--border)', paddingTop: '0.875rem', marginBottom: '0.875rem' }}>
-          <div style={{ fontSize: '1.2rem', fontWeight: 700, color: '#1A2C4E', letterSpacing: '0.06em', marginBottom: '0.875rem' }}>
+          <div style={{ fontSize: '1.2rem', fontWeight: 700, color: '#1A2C4E', letterSpacing: '0.06em' }}>
             Informasi Orang Tua
           </div>
+          <p style={{ fontSize: '0.8rem', color: 'var(--text-muted)', margin: '0.2rem 0 0.875rem' }}>
+            Boleh dikosongkan dan dilengkapi nanti lewat Edit.
+          </p>
 
           <div style={{ marginBottom: '0.875rem' }}>
-            <label style={sLabel}>Nama Orang Tua <span style={{ color: '#DC2626' }}>*</span></label>
+            <label style={sLabel}>Nama Orang Tua</label>
             <input type="text" style={sInput} placeholder="Nama orang tua / wali" value={mNamaWali} onChange={e => setMNamaWali(e.target.value)} />
           </div>
 
           <div>
-            <label style={sLabel}>Nomor WhatsApp <span style={{ color: '#DC2626' }}>*</span></label>
+            <label style={sLabel}>Nomor WhatsApp</label>
             <input
               type="tel"
               style={{ ...sInput, ...(mNoWaError ? { border: '1.5px solid #EF4444' } : {}) }}
