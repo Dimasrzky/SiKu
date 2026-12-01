@@ -1,7 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { ambilPerPotong, ambilSemua } from './ambilSemua'
 import { periodeIndex } from './komponenTagihan'
-import { adalahTunggakan, type TagihanSisaDasar } from './metrikLaporan'
+import { adalahTunggakan, belumTiba, type TagihanSisaDasar } from './metrikLaporan'
 import { rincianKomponen, tagihanBukti, type RincianKomponen } from './rincianKomponen'
 import { tanpaKewajiban } from './statusTagihan'
 
@@ -17,6 +17,8 @@ import { tanpaKewajiban } from './statusTagihan'
 // potongan beasiswa) dikurangi pembayaran — bukan jumlah tagihan_item, yang dicatat
 // sebelum potongan. Yang disebut TUNGGAKAN (status Menunggak, kartu tunggakan) tetap hanya
 // yang sudah lewat jatuh tempo: tunggakanSebelum / adalahTunggakan.
+// Bulan yang belum tiba tidak pernah ditagih, walau tagihannya sudah ada karena dibayar di
+// muka dan masih bersisa (lib/bayarDiMuka, keputusan 1 Des 2026).
 // Dari daftar itu wali boleh memilih komponen mana yang dibayar dulu, dan mencicilnya
 // (lib/rincianKomponen, keputusan 11 Okt 2026).
 
@@ -43,10 +45,11 @@ const urutPeriode = (a: TagihanSisa, b: TagihanSisa) => periodeIndex(a.bulan, a.
 
 /**
  * Tagihan yang ditautkan pengingat: yang terbaru dan masih bersisa, sudah jatuh tempo
- * atau belum — halaman bayarnya memuat seluruh tunggakan sebelumnya.
+ * atau belum — halaman bayarnya memuat seluruh tunggakan sebelumnya. Bulan yang belum
+ * tiba dilewati: sisa pembayaran di muka belum boleh ditagih.
  */
-export function tagihanTautan<T extends TagihanSisa>(tagihan: T[]): T | null {
-  const bersisa = tagihan.filter(masihBersisa).sort(urutPeriode)
+export function tagihanTautan<T extends TagihanSisa>(tagihan: T[], sekarang: Date): T | null {
+  const bersisa = tagihan.filter(t => masihBersisa(t) && !belumTiba(t, sekarang)).sort(urutPeriode)
   return bersisa[bersisa.length - 1] ?? null
 }
 
@@ -117,6 +120,7 @@ type TagihanBayarRaw = Omit<TagihanBayar, 'terbayar' | 'is_alumni' | 'rincian'> 
 export async function muatTertagih(
   db: SupabaseClient,
   sasaran: { id: string; siswa_id: string; sekolah_id: string; bulan: number; tahun: number },
+  sekarang: Date = new Date(),
 ): Promise<{ data: Tertagih<TagihanBayar> | null; error: string | null }> {
   const tagihanRes = await ambilSemua<TagihanBayarRaw>((dari, sampai) => db
     .from('tagihan')
@@ -127,9 +131,10 @@ export async function muatTertagih(
     .order('id')
     .range(dari, sampai))
   if (tagihanRes.error) return { data: null, error: 'Data tagihan gagal dimuat.' }
+  const sudahTiba = tagihanRes.data.filter(t => !belumTiba(t, sekarang))
 
   type PembayaranRow = { tagihan_id: string; jumlah: number; alokasi: unknown }
-  const pembayaranRes = await ambilPerPotong<PembayaranRow>(tagihanRes.data.map(t => t.id), (ids, dari, sampai) => db
+  const pembayaranRes = await ambilPerPotong<PembayaranRow>(sudahTiba.map(t => t.id), (ids, dari, sampai) => db
     .from('pembayaran')
     .select('id, tagihan_id, jumlah, alokasi')
     .in('tagihan_id', ids)
@@ -140,7 +145,7 @@ export async function muatTertagih(
   const pembayaran = new Map<string, PembayaranRow[]>()
   for (const p of pembayaranRes.data) pembayaran.set(p.tagihan_id, [...(pembayaran.get(p.tagihan_id) ?? []), p])
 
-  const tagihan: TagihanBayar[] = tagihanRes.data.map(({ siswa, ...t }) => {
+  const tagihan: TagihanBayar[] = sudahTiba.map(({ siswa, ...t }) => {
     const bayar = pembayaran.get(t.id) ?? []
     return {
       ...t,

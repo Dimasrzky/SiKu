@@ -6,7 +6,7 @@ import Image from 'next/image'
 import { useParams } from 'next/navigation'
 import { Database, GraduationCap, Trash2 } from 'lucide-react'
 import { supabase } from '@/lib/supabase'
-import { hitungRingkasan, hitungPemasukan, nilaiSiswa, trenTagihanRealisasi, kategoriBulan } from '@/lib/metrikLaporan'
+import { hitungRingkasan, hitungPemasukan, nilaiSiswa, trenTagihanRealisasi, kategoriBulan, belumTiba } from '@/lib/metrikLaporan'
 import { batasJatuhTempo } from '@/lib/statusTagihan'
 import {
   BULAN_PENDEK, BULAN_PANJANG, formatRupiah as fmt, formatRingkas, formatPersen, labelMetode, formatWaktuWIB,
@@ -21,7 +21,9 @@ import { usePengingat } from '@/lib/usePengingat'
 import { TombolIngatkan } from '@/components/TombolIngatkan'
 import { HeaderLaporan, type JejakLaporan } from '@/components/laporan/HeaderLaporan'
 import { FilterLaporan } from '@/components/laporan/FilterLaporan'
+import { ringkasDiMuka } from '@/lib/bayarDiMuka'
 import { KartuRingkasan } from '@/components/laporan/KartuRingkasan'
+import { KartuDiMuka } from '@/components/laporan/KartuDiMuka'
 import { StatusSiswaBadge } from '@/components/laporan/StatusSiswaBadge'
 import { KATEGORI_BULAN_UI, URUTAN_LEGENDA, LegendaBulan, detailSel } from '@/components/laporan/HeatmapSiswa'
 import { sKartu, sBingkai, sJudulPanel, sSubjudulPanel } from '@/components/laporan/gayaLaporan'
@@ -82,7 +84,7 @@ export default function LaporanSiswaPage() {
 function LaporanSiswaContent() {
   const { siswaId } = useParams<{ siswaId: string }>()
 
-  const { sekolahId, loading, rows, kelas, activeTA, archivedTAs, sekarang, namaSekolah } = useDataLaporan({ siswaId })
+  const { sekolahId, loading, rows, diMuka, kelas, activeTA, archivedTAs, sekarang, namaSekolah } = useDataLaporan({ siswaId })
   const filter = useFilterLaporan(activeTA, archivedTAs, sekarang)
   const { taTerpilih, taArsipTerpilih, selectedFilter, dalamPeriode, qsFilter } = filter
 
@@ -137,7 +139,9 @@ function LaporanSiswaContent() {
   // ── Metrik: periode terpilih untuk kartu dan status, semua tagihan untuk pengingat
   const periodRows = useMemo(() => rows.filter(dalamPeriode), [rows, dalamPeriode])
   const ringkasan  = useMemo(() => hitungRingkasan(periodRows, sekarang), [periodRows, sekarang])
-  const pemasukan  = useMemo(() => hitungPemasukan(periodRows), [periodRows])
+  const periodDiMuka = useMemo(() => diMuka.filter(t => dalamPeriode(t)), [diMuka, dalamPeriode])
+  const ringkasMuka = useMemo(() => ringkasDiMuka(periodDiMuka), [periodDiMuka])
+  const pemasukan  = useMemo(() => hitungPemasukan([...periodRows, ...periodDiMuka]), [periodRows, periodDiMuka])
   const penilaian  = useMemo(() => nilaiSiswa(periodRows, sekarang), [periodRows, sekarang])
   const semuaTunggakan = useMemo(() => tunggakanSiswa(rows, sekarang), [rows, sekarang])
   const totalSemuaTunggakan = semuaTunggakan.reduce((s, t) => s + Math.max(0, t.total_nominal - t.terbayar), 0)
@@ -177,7 +181,7 @@ function LaporanSiswaContent() {
     return urutan.map(nama => ({ nama, perBulan: nominal.get(nama)! }))
   }, [bulanTimeline, tagihanPerBulan])
 
-  const tagihanById = useMemo(() => new Map<string, TagihanLaporan>(rows.map(t => [t.id, t])), [rows])
+  const tagihanById = useMemo(() => new Map<string, TagihanLaporan>([...rows, ...diMuka].map(t => [t.id, t])), [rows, diMuka])
 
   const ringkasMetode = useMemo(() => {
     const hitung = new Map<string, { jumlah: number; nominal: number }>()
@@ -319,7 +323,8 @@ function LaporanSiswaContent() {
             </div>
           </div>
 
-          <KartuRingkasan ringkasan={ringkasan} pemasukan={pemasukan} />
+          <KartuRingkasan ringkasan={ringkasan} pemasukan={pemasukan} diMuka={ringkasMuka.total} />
+          <KartuDiMuka data={ringkasMuka} satuSiswa />
 
           {/* Timeline 12 bulan */}
           <div style={sKartu}>
@@ -438,7 +443,7 @@ function LaporanSiswaContent() {
                         return (
                           <tr key={p.id} style={{ borderTop: '1px solid #F1F5F9' }} title={p.catatan ?? undefined}>
                             <td style={{ padding: '0.45rem 0.5rem 0.45rem 0', color: '#374151', whiteSpace: 'nowrap' }}>{formatWaktuWIB(p.tanggal_bayar)}</td>
-                            <td style={{ padding: '0.45rem 0.5rem', color: '#374151' }}>{t ? `${BULAN_PANJANG[t.bulan]} ${t.tahun}` : '—'}</td>
+                            <td style={{ padding: '0.45rem 0.5rem', color: '#374151' }}>{t ? `${BULAN_PANJANG[t.bulan]} ${t.tahun}${belumTiba(t, sekarang) ? ' (di muka)' : ''}` : '—'}</td>
                             <td style={{ padding: '0.45rem 0.5rem', color: '#374151' }}>{labelMetode(p.metode)}</td>
                             <td style={{ padding: '0.45rem 0', textAlign: 'right', fontWeight: 700, color: '#0F172A' }}>{fmt(p.jumlah)}</td>
                           </tr>

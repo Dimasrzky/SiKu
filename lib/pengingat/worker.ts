@@ -126,8 +126,8 @@ async function periksaUlang(db: SupabaseClient, job: JobAntre, kini: Date, o: Op
   // Otomatis: tagihan yang diingatkan + tunggakan lamanya. Manual: seluruh tunggakan.
   let ringkasan = p.ringkasan
   if (job.source === 'otomatis') {
-    const otomatis = job.tagihan_id ? ringkasOtomatis(p.tagihan, job.tagihan_id) : null
-    if (!otomatis) return { batal: 'tagihan sudah lunas' }
+    const otomatis = job.tagihan_id ? ringkasOtomatis(p.tagihan, job.tagihan_id, kini) : null
+    if (!otomatis) return { batal: 'tagihan sudah lunas atau bulannya belum tiba' }
     ringkasan = otomatis
   } else if (ringkasan.tunggakan.length === 0) {
     return { batal: 'tidak ada tunggakan lagi' }

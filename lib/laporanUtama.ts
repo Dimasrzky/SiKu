@@ -1,3 +1,4 @@
+import { ringkasDiMuka, type RingkasDiMuka } from './bayarDiMuka'
 import { STATUS_TAGIHAN, lewatJatuhTempo, statusEfektif, tanpaKewajiban, type StatusTagihan } from './statusTagihan'
 import {
   hitungPemasukan, hitungRingkasan, hitungSiswaLunas, trenTagihanRealisasi, umurTunggakan,
@@ -117,7 +118,9 @@ export function komponenBelumDibayar(rows: TagihanLaporan[]): KomponenBelumLunas
 /** Semua angka satu kolom Laporan Utama */
 export interface MetrikUtama {
   ringkasan:        RingkasanMetrik
+  /** Termasuk yang dibayar di muka */
   pemasukan:        { total: number; transaksi: number }
+  diMuka:           RingkasDiMuka
   komposisiTagihan: KomposisiTagihan[]
   tren:             TitikTren[]
   umur:             KelompokUmur[]
@@ -128,19 +131,23 @@ export interface MetrikUtama {
 /**
  * Filter periode berlaku untuk ringkasan, komposisi, jenjang, dan komponen. Tren
  * mengikuti tahun ajaran (berakhir di `akhirTA`), umur tunggakan tidak mengikuti filter
- * apa pun — sama dengan blok di layar.
+ * apa pun — sama dengan blok di layar. `diMuka` = tagihan bulan yang belum tiba, yang
+ * hanya ikut di pemasukan.
  */
 export function hitungMetrikUtama(
   rows:         TagihanLaporan[],
+  diMuka:       TagihanLaporan[],
   dalamPeriode: (t: { bulan: number; tahun: number }) => boolean,
   kelas:        Map<string, KelasLaporan>,
   sekarang:     Date,
   akhirTA:      Date,
 ): MetrikUtama {
-  const periode = rows.filter(dalamPeriode)
+  const periode       = rows.filter(dalamPeriode)
+  const diMukaPeriode = diMuka.filter(dalamPeriode)
   return {
     ringkasan:        hitungRingkasan(periode, sekarang),
-    pemasukan:        hitungPemasukan(periode),
+    pemasukan:        hitungPemasukan([...periode, ...diMukaPeriode]),
+    diMuka:           ringkasDiMuka(diMukaPeriode),
     komposisiTagihan: komposisiPerTagihan(periode, sekarang),
     tren:             trenTagihanRealisasi(rows, sekarang, akhirTA),
     umur:             umurTunggakan(rows, sekarang),

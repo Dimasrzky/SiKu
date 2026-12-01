@@ -34,7 +34,7 @@ export function tautanPengingatTunggakan(p: {
 
   // Tautan tagihan belum lunas terbaru. Pesannya merinci isi halaman bayar tautan itu —
   // bulan-bulan sebelumnya yang belum lunas beserta tagihan itu sendiri — supaya totalnya sama
-  const terbaru = tagihanTautan(p.tagihan)
+  const terbaru = tagihanTautan(p.tagihan, p.sekarang)
   const daftar  = terbaru ? tagihanTertagih(p.tagihan, terbaru).daftar : []
 
   const pesan = buildPesanTunggakanText({

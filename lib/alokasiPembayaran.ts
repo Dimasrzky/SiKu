@@ -1,4 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { belumTiba } from './metrikLaporan'
 
 // Satu pembayaran dari orang tua bisa menutup beberapa tagihan sekaligus — tagihan
 // bulan berjalan beserta tunggakan periode sebelumnya. Uangnya dibagi mulai dari
@@ -17,7 +18,7 @@ interface TagihanSisa {
   sisa:          number
 }
 
-/** Tagihan siswa yang belum lunas beserta sisanya, terurut dari periode terlama. */
+/** Tagihan siswa yang belum lunas beserta sisanya, terurut dari periode terlama. Bulan yang belum tiba tidak ikut (lib/bayarDiMuka). */
 export async function tagihanBelumLunas(
   db: SupabaseClient,
   sekolahId: string,
@@ -31,7 +32,9 @@ export async function tagihanBelumLunas(
     .neq('status', 'lunas')
     .limit(200)
 
-  const rows = (tagihanRows ?? []) as { id: string; bulan: number; tahun: number; total_nominal: number }[]
+  const sekarang = new Date()
+  const rows = ((tagihanRows ?? []) as { id: string; bulan: number; tahun: number; total_nominal: number }[])
+    .filter(t => !belumTiba(t, sekarang))
   if (rows.length === 0) return []
 
   const { data: bayarRows } = await db

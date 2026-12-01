@@ -1,6 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { ambilSemua } from '../ambilSemua'
 import { runGenerate } from '../generateTagihan'
+import { belumTiba } from '../metrikLaporan'
 import { selisihHari } from '../metrikLaporan'
 import { jadwalPengingat, SELECT_JADWAL_PENGINGAT, type BarisJadwalPengingat } from './jadwal'
 import { KONFIG_PENGINGAT, type KonfigPengingat } from './konfig'
@@ -139,9 +140,9 @@ async function antrekanSekolah(
   // yang jatuh_tempo-nya kosong tidak ikut: tanggalnya tidak diketahui pasti.
   const dari     = awalHariWIB(sekarang, Math.min(...jadwal)).toISOString()
   const sebelum  = awalHariWIB(sekarang, Math.max(...jadwal) + 1).toISOString()
-  type Sasaran = { id: string; siswa_id: string; jatuh_tempo: string }
+  type Sasaran = { id: string; siswa_id: string; jatuh_tempo: string; bulan: number; tahun: number }
   const tagihanRes = await ambilSemua<Sasaran>((awal, akhir) => db
-    .from('tagihan').select('id, siswa_id, jatuh_tempo')
+    .from('tagihan').select('id, siswa_id, jatuh_tempo, bulan, tahun')
     .eq('sekolah_id', sekolahId).neq('status', 'lunas').gte('jatuh_tempo', dari).lt('jatuh_tempo', sebelum)
     .order('id').range(awal, akhir))
   if (tagihanRes.error) throw galat('Tagihan gagal dimuat.')
@@ -149,6 +150,9 @@ async function antrekanSekolah(
   // Satu sasaran per siswa: yang jatuh temponya paling dekat
   const sasaran = new Map<string, { tagihanId: string; hari: number }>()
   for (const t of tagihanRes.data) {
+    // Jatuh tempo tanggal 5 sudah masuk H-7 di akhir bulan sebelumnya. Sisa pembayaran di
+    // muka belum boleh ditagih saat itu.
+    if (belumTiba(t, sekarang)) continue
     const hari = selisihHari(sekarang, new Date(t.jatuh_tempo))
     if (!jadwal.includes(hari)) continue
     const ada = sasaran.get(t.siswa_id)
@@ -180,7 +184,7 @@ async function antrekanSekolah(
 
   const baris: JobOtomatisBaru[] = []
   for (const c of calon) {
-    const ringkasan = ringkasOtomatis(c.p.tagihan, c.tagihanId)
+    const ringkasan = ringkasOtomatis(c.p.tagihan, c.tagihanId, sekarang)
     if (!ringkasan) continue
     if (!lolosPembatas(c.p, pembatas.data, sekarang, konfig)) continue
     baris.push({

@@ -11,8 +11,10 @@ import { ModalPilihKomponen } from '@/components/laporan/ModalPilihKomponen'
 import { batasJatuhTempo, type WaktuTagihan } from '@/lib/statusTagihan'
 import {
   hitungRingkasan, hitungPemasukan, umurTunggakan, trenTagihanRealisasi, adalahTunggakan, tunggakanTahunSebelumnya,
-  komposisiStatusSiswa, jumlahSiswaTertunggak,
+  komposisiStatusSiswa, jumlahSiswaTertunggak, belumTiba,
 } from '@/lib/metrikLaporan'
+import { ringkasDiMuka } from '@/lib/bayarDiMuka'
+import { KartuDiMuka } from '@/components/laporan/KartuDiMuka'
 import { komponenBelumDibayar, komposisiPerTagihan, ringkasPerJenjang, hitungMetrikUtama, type MetrikUtama } from '@/lib/laporanUtama'
 import { unduhLaporanUtamaPdf, type KolomUtama } from '@/lib/laporanUtamaPdf'
 import {
@@ -281,7 +283,7 @@ export default function LaporanPage() {
 function LaporanContent() {
   // Data dan filter dipakai bersama semua level drill-down — lib/useDataLaporan
   // dan lib/useFilterLaporan. Filter tinggal di URL (?ta=&periode=).
-  const { sekolahId, loading, rows: metrikRows, pembayaran, kelas, activeTA, archivedTAs, sekarang } = useDataLaporan()
+  const { sekolahId, loading, rows: metrikRows, diMuka, pembayaran, kelas, activeTA, archivedTAs, sekarang } = useDataLaporan()
   const filter = useFilterLaporan(activeTA, archivedTAs, sekarang)
   const { taTerpilih, selectedFilter, dalamPeriode, qsFilter } = filter
   // Setiap unduhan (PDF dan Excel) memeriksa kelengkapan kop sekolah lebih dulu
@@ -304,8 +306,8 @@ function LaporanContent() {
     return () => { batal = true }
   }, [sekolahId])
 
-  // Ditagih dan diterima per komponen untuk setiap tagihan
-  const rincianPerTagihan = useMemo(() => rincianSemuaTagihan(metrikRows, pembayaran), [metrikRows, pembayaran])
+  // Ditagih dan diterima per komponen untuk setiap tagihan, termasuk yang dibayar di muka
+  const rincianPerTagihan = useMemo(() => rincianSemuaTagihan([...metrikRows, ...diMuka], pembayaran), [metrikRows, diMuka, pembayaran])
   const opsiKomponen = useMemo(() => daftarOpsiKomponen(rincianPerTagihan.values(), komponenResmi), [rincianPerTagihan, komponenResmi])
 
   const [mintaKomponen, setMintaKomponen] = useState<{ jenis: JenisUnduhan; judul: string; format: FormatEkspor; awal: PilihanKomponen } | null>(null)
@@ -336,7 +338,10 @@ function LaporanContent() {
 
   // Pelunasan, akan masuk, ketepatan waktu, tunggakan — semua dari lib/metrikLaporan
   const ringkasan = useMemo(() => hitungRingkasan(periodTagihan, sekarang), [periodTagihan, sekarang])
-  const pemasukan = useMemo(() => hitungPemasukan(periodTagihan), [periodTagihan])
+  // Uang untuk bulan yang belum tiba hanya ikut di pemasukan dan rinciannya sendiri
+  const periodDiMuka = useMemo(() => diMuka.filter(dalamPeriode), [diMuka, dalamPeriode])
+  const ringkasMuka  = useMemo(() => ringkasDiMuka(periodDiMuka), [periodDiMuka])
+  const pemasukan    = useMemo(() => hitungPemasukan([...periodTagihan, ...periodDiMuka]), [periodTagihan, periodDiMuka])
   // Di luar periode terpilih: semua tunggakan sebelum tahun ajaran yang sedang dilihat
   const tahunSebelumnya = useMemo(() => tunggakanTahunSebelumnya(metrikRows, taTerpilih, sekarang), [metrikRows, taTerpilih, sekarang])
 
@@ -387,7 +392,7 @@ function LaporanContent() {
   // `jumlah` = tagihan (dipakai PDF), `siswa` = siswa berbeda (dipakai kartu)
   const komponenData = useMemo<(KomponenBelum & { jumlah: number })[]>(() => komponenBelumDibayar(periodTagihan), [periodTagihan])
 
-  const hasData = periodTagihan.length > 0
+  const hasData = periodTagihan.length > 0 || ringkasMuka.total > 0
 
   // ── Export Laporan Transaksi (Excel / PDF) ───────────────────────────────
 
@@ -979,20 +984,24 @@ function LaporanContent() {
       const paidMap = new Map<string, number>()
       for (const p of pembList) paidMap.set(p.tagihan_id, (paidMap.get(p.tagihan_id) ?? 0) + p.jumlah)
 
-      type NilaiTahun = { target: number; realisasi: number; tunggakan: number }
+      // Bulan yang belum tiba: target = yang sudah dibayar, supaya sisanya tidak terhitung
+      // sebagai tunggakan sebelum waktunya (lib/bayarDiMuka)
+      type NilaiTahun = { target: number; realisasi: number; tunggakan: number; diMuka: number }
 
       /** Per komponen: dari tagihan yang sudah dimuat halaman, dipecah per kolom komponen */
       const nilaiPerKomponen = (monthSet: Set<string>, pilih: ReadonlySet<string>, kolom: KolomKomponen[]) => {
-        const nilai: NilaiTahun[] = kolom.map(() => ({ target: 0, realisasi: 0, tunggakan: 0 }))
+        const nilai: NilaiTahun[] = kolom.map(() => ({ target: 0, realisasi: 0, tunggakan: 0, diMuka: 0 }))
         let jumlahTransaksi = 0
-        for (const t of metrikRows) {
+        for (const t of [...metrikRows, ...diMuka]) {
           if (!monthSet.has(periodKey(t.bulan, t.tahun))) continue
           const r = rincianPerTagihan.get(t.id)
           if (!r) continue
           kolom.forEach((k, i) => {
-            const j = jumlahDalam(r, k.kunci)
-            nilai[i].target    += j.ditagih
+            const j    = jumlahDalam(r, k.kunci)
+            const muka = belumTiba(t, sekarang)
+            nilai[i].target    += muka ? j.terbayar : j.ditagih
             nilai[i].realisasi += j.terbayar
+            if (muka) nilai[i].diMuka += j.terbayar
           })
           jumlahTransaksi += r.bayar.filter(disentuh => [...disentuh].some(kunci => pilih.has(kunci))).length
         }
@@ -1011,10 +1020,12 @@ function LaporanContent() {
           const tagihanTA = tagihanList.filter(t => monthSet.has(periodKey(t.bulan, t.tahun)))
           const tagihanIds = new Set(tagihanTA.map(t => t.id))
 
-          const totalTarget    = tagihanTA.reduce((s, t) => s + t.total_nominal, 0)
-          const totalRealisasi = tagihanTA.reduce((s, t) => s + (paidMap.get(t.id) ?? 0), 0)
+          const dibayar        = (t: { id: string }) => paidMap.get(t.id) ?? 0
+          const totalTarget    = tagihanTA.reduce((s, t) => s + (belumTiba(t, sekarang) ? dibayar(t) : t.total_nominal), 0)
+          const totalRealisasi = tagihanTA.reduce((s, t) => s + dibayar(t), 0)
+          const totalDiMuka    = tagihanTA.filter(t => belumTiba(t, sekarang)).reduce((s, t) => s + dibayar(t), 0)
           jumlahTransaksi = pembList.filter(p => tagihanIds.has(p.tagihan_id)).length
-          nilai = [{ target: totalTarget, realisasi: totalRealisasi, tunggakan: totalTarget - totalRealisasi }]
+          nilai = [{ target: totalTarget, realisasi: totalRealisasi, tunggakan: totalTarget - totalRealisasi, diMuka: totalDiMuka }]
         }
 
         return {
@@ -1033,17 +1044,18 @@ function LaporanContent() {
         namaFile:    `Laporan_Keuangan_Tahunan_${formatDateLocal(now)}${info.akhiran}`,
         namaSheet:   'Keuangan Tahunan',
         judul:       'Laporan Keuangan Tahunan',
-        keterangan:  `Semua tahun ajaran · target = tagihan yang terbit, realisasi = yang sudah dibayar${info.keterangan}`,
+        keterangan:  `Semua tahun ajaran · target = tagihan yang terbit, realisasi = yang sudah dibayar, termasuk di muka${info.keterangan}`,
         kop,
-        headers:     ['No', 'Tahun Ajaran', ...kolomNilai, 'Jumlah Transaksi', 'Status Audit'],
+        headers:     ['No', 'Tahun Ajaran', ...kolomNilai, 'Dibayar di Muka', 'Jumlah Transaksi', 'Status Audit'],
         grupKepala:  kelompok?.map((k, i) => ({ label: k.label, dari: 2 + i * 3, jumlah: 3 })),
         baris:       rows.map((r, i) => [
           i + 1, r.tahunAjaran,
           ...r.nilai.flatMap(v => [v.target, v.realisasi, v.tunggakan]),
+          r.nilai.reduce((s, v) => s + v.diMuka, 0),
           r.jumlahTransaksi, r.statusAudit,
         ]),
-        lebarKolom:  [5, 14, ...kolomNilai.map(() => (kelompok ? 15 : 16)), 16, 14],
-        kolomRupiah: kolomNilai.map((_, i) => 2 + i),
+        lebarKolom:  [5, 14, ...kolomNilai.map(() => (kelompok ? 15 : 16)), 16, 16, 14],
+        kolomRupiah: [...kolomNilai, 'Dibayar di Muka'].map((_, i) => 2 + i),
       })
     } finally {
       setExportingKeuanganTahunan(false)
@@ -1068,14 +1080,17 @@ function LaporanContent() {
         return
       }
       // Angka yang sama dengan yang tampil di layar
-      gabungan = { ringkasan, pemasukan, komposisiTagihan, tren, umur, jenjang: jenjangData, komponen: komponenData }
+      gabungan = { ringkasan, pemasukan, diMuka: ringkasMuka, komposisiTagihan, tren, umur, jenjang: jenjangData, komponen: komponenData }
       kolom    = [{ label: 'Nilai', m: gabungan }]
     } else {
       const akhir   = akhirTA ? new Date(akhirTA) : sekarang
       const metrik  = (pilih: ReadonlySet<string>) =>
-        hitungMetrikUtama(proyeksiSemua(metrikRows, rincianPerTagihan, pilih), dalamPeriode, kelas, sekarang, akhir)
+        hitungMetrikUtama(
+          proyeksiSemua(metrikRows, rincianPerTagihan, pilih), proyeksiSemua(diMuka, rincianPerTagihan, pilih),
+          dalamPeriode, kelas, sekarang, akhir,
+        )
       const pilih   = new Set(pilihan.kunci)
-      if (!proyeksiSemua(metrikRows, rincianPerTagihan, pilih).some(dalamPeriode)) {
+      if (!proyeksiSemua([...metrikRows, ...diMuka], rincianPerTagihan, pilih).some(dalamPeriode)) {
         setExportNotice('Tidak ada tagihan komponen terpilih pada periode ini untuk digenerate.')
         return
       }
@@ -1207,7 +1222,8 @@ function LaporanContent() {
 
               {/* Baris 1: kartu metrik — mengikuti filter periode, kecuali baris tunggakan
                   tahun ajaran sebelumnya (hanya mengikuti tahun ajaran) */}
-              <KartuRingkasanUtama ringkasan={ringkasan} pemasukan={pemasukan} tahunSebelumnya={tahunSebelumnya} />
+              <KartuRingkasanUtama ringkasan={ringkasan} pemasukan={pemasukan} diMuka={ringkasMuka.total} tahunSebelumnya={tahunSebelumnya} />
+              <KartuDiMuka data={ringkasMuka} />
 
               {/* Baris 2: komposisi per siswa (filter periode) + tagihan vs realisasi
                   (12 bulan tahun ajaran terpilih, tidak mengikuti periode) */}

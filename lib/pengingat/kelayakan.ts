@@ -1,4 +1,4 @@
-import type { TagihanMetrik } from '../metrikLaporan'
+import { belumTiba, type TagihanMetrik } from '../metrikLaporan'
 import { tunggakanSiswa } from '../pengingatTunggakan'
 import { masihBersisa, tagihanTautan, tagihanTertagih } from '../tagihanTertagih'
 
@@ -35,7 +35,7 @@ export function ringkasTunggakan<T extends TagihanPengingat>(tagihan: T[], sekar
   // (keputusan 3 Okt 2026): halaman bayarnya memuat tagihan itu beserta seluruh bulan
   // sebelumnya yang belum lunas, jadi total pesan = total halaman bayar = kolom Total di
   // Tagihan Aktif. Yang boleh diingatkan tetap hanya siswa yang punya tunggakan.
-  const sasaran  = tagihanTautan(tagihan)
+  const sasaran  = tagihanTautan(tagihan, sekarang)
   const tertagih = sasaran ? tagihanTertagih(tagihan, sasaran) : null
 
   return {
@@ -50,13 +50,14 @@ export function ringkasTunggakan<T extends TagihanPengingat>(tagihan: T[], sekar
  * Pengingat otomatis untuk satu tagihan yang mendekati jatuh tempo: tagihan itu ditambah
  * bulan-bulan sebelumnya yang belum lunas (keputusan 1 Okt 2026, diperluas 6 Nov 2026),
  * dengan tautan ke tagihan itu sendiri.
- * null kalau tagihannya tidak perlu diingatkan lagi — sudah lunas, Rp 0, atau sudah dihapus.
+ * null kalau tagihannya tidak perlu diingatkan (lagi) — sudah lunas, Rp 0, sudah dihapus,
+ * atau sisa pembayaran di muka yang bulannya belum tiba.
  */
 export function ringkasOtomatis<T extends TagihanPengingat>(
-  tagihan: T[], tagihanId: string,
+  tagihan: T[], tagihanId: string, sekarang: Date,
 ): RingkasanTunggakan<T> | null {
   const sasaran = tagihan.find(t => t.id === tagihanId)
-  if (!sasaran || !masihBersisa(sasaran)) return null
+  if (!sasaran || !masihBersisa(sasaran) || belumTiba(sasaran, sekarang)) return null
 
   const { daftar, total } = tagihanTertagih(tagihan, sasaran)
   return { tunggakan: daftar, total, tertagih: daftar, tautan: tautanAktif(sasaran) }

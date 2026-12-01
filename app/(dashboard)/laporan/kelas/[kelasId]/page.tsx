@@ -17,7 +17,9 @@ import { usePengingat } from '@/lib/usePengingat'
 import { TombolIngatkan } from '@/components/TombolIngatkan'
 import { HeaderLaporan } from '@/components/laporan/HeaderLaporan'
 import { FilterLaporan } from '@/components/laporan/FilterLaporan'
+import { ringkasDiMuka } from '@/lib/bayarDiMuka'
 import { KartuRingkasan } from '@/components/laporan/KartuRingkasan'
+import { KartuDiMuka } from '@/components/laporan/KartuDiMuka'
 import { HeatmapSiswa } from '@/components/laporan/HeatmapSiswa'
 import { StatusSiswaBadge, STATUS_SISWA_UI } from '@/components/laporan/StatusSiswaBadge'
 import { sKartu, sBingkai, sJudulPanel, sSubjudulPanel } from '@/components/laporan/gayaLaporan'
@@ -57,7 +59,7 @@ export default function LaporanKelasPage() {
 function LaporanKelasContent() {
   const { kelasId } = useParams<{ kelasId: string }>()
 
-  const { loading, rows, kelas, activeTA, archivedTAs, sekarang, namaSekolah } = useDataLaporan()
+  const { loading, rows, diMuka, kelas, activeTA, archivedTAs, sekarang, namaSekolah } = useDataLaporan()
   const filter = useFilterLaporan(activeTA, archivedTAs, sekarang)
   const { selectedFilter, dalamPeriode, qsFilter } = filter
 
@@ -71,7 +73,9 @@ function LaporanKelasContent() {
 
   const periodRows = useMemo(() => rows.filter(t => t.kelas_id === kelasId && dalamPeriode(t)), [rows, kelasId, dalamPeriode])
   const ringkasan  = useMemo(() => hitungRingkasan(periodRows, sekarang), [periodRows, sekarang])
-  const pemasukan  = useMemo(() => hitungPemasukan(periodRows), [periodRows])
+  const periodDiMuka = useMemo(() => diMuka.filter(t => t.kelas_id === kelasId && dalamPeriode(t)), [diMuka, kelasId, dalamPeriode])
+  const ringkasMuka = useMemo(() => ringkasDiMuka(periodDiMuka), [periodDiMuka])
+  const pemasukan  = useMemo(() => hitungPemasukan([...periodRows, ...periodDiMuka]), [periodRows, periodDiMuka])
 
   // Penilaian per siswa memakai tagihan dalam filter — status yang sama dengan kartu di atas
   const perSiswa = useMemo<BarisSiswa[]>(() => {
@@ -217,7 +221,8 @@ function LaporanKelasContent() {
         </div>
       ) : (
         <div style={sBingkai}>
-          <KartuRingkasan ringkasan={ringkasan} pemasukan={pemasukan} />
+          <KartuRingkasan ringkasan={ringkasan} pemasukan={pemasukan} diMuka={ringkasMuka.total} />
+          <KartuDiMuka data={ringkasMuka} />
 
           {/* Distribusi status siswa — sekaligus penyaring heatmap dan daftar */}
           <div style={sKartu}>

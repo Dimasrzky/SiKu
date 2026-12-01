@@ -7,6 +7,9 @@ import Image from 'next/image'
 import { supabase } from '@/lib/supabase'
 import { polaIlike } from '@/lib/polaCari'
 import { ambilPerPotong, ambilSemua } from '@/lib/ambilSemua'
+import {
+  komponenSaatTiba, type BulanDiMuka, type DataDiMuka, type PembayaranDiMuka, type SimpanDiMuka,
+} from '@/lib/bayarDiMuka'
 import { runGenerate } from '@/lib/generateTagihan'
 import { bolehDihitungUlang, hitungUlangTagihan, susulanTagihanLunas, type PotonganBeasiswa } from '@/lib/hitungUlangTagihan'
 import { muatRingkasanPeriode, RINGKASAN_PERIODE_KOSONG, type BulanTahun, type RingkasanPeriode } from '@/lib/ringkasanPeriode'
@@ -28,6 +31,7 @@ import { Blok, BlokTeks, giliran } from '@/components/skeleton/Blok'
 import { SkeletonTagihanAktif } from '@/components/skeleton/SkeletonTagihan'
 import { usePengingatManual } from '@/lib/usePengingatManual'
 import { ModalTunggakanAwal, type SiswaTunggakan } from '@/components/ModalTunggakanAwal'
+import { BulanBerikutnya } from '@/components/pembayaran/BulanBerikutnya'
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
@@ -43,6 +47,27 @@ const FILTER_ALUMNI = 'Alumni'
 const JEDA_HITUNG_ULANG_MS = 10_000
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
+
+/** Panggil /api/tagihan/bayar-di-muka (aturannya di lib/bayarDiMuka) */
+async function panggilDiMuka<T>(
+  method: 'GET' | 'POST' | 'DELETE', qs: string, isi?: SimpanDiMuka,
+): Promise<{ data: T; error: null } | { data: null; error: string }> {
+  const { data: { session } } = await supabase.auth.getSession()
+  const res = await fetch(`/api/tagihan/bayar-di-muka${qs ? `?${qs}` : ''}`, {
+    method,
+    headers: {
+      Authorization: `Bearer ${session?.access_token ?? ''}`,
+      ...(isi ? { 'Content-Type': 'application/json' } : {}),
+    },
+    ...(isi ? { body: JSON.stringify(isi) } : {}),
+  }).catch(() => null)
+  const json = res ? await res.json().catch(() => null) as { data: T | null; error: string | null } | null : null
+  if (res?.ok && json?.data) return { data: json.data, error: null }
+  // Tanpa jawaban server, pembayarannya bisa saja sudah tercatat
+  return { data: null, error: json?.error ?? (method === 'GET'
+    ? 'Periksa koneksi lalu coba lagi.'
+    : 'Jawaban server tidak diterima. Pilih lagi siswanya dan periksa dulu sebelum mengulangi.') }
+}
 
 function getInitials(nama: string): string {
   const parts = nama.trim().split(' ').filter(Boolean)
@@ -100,14 +125,14 @@ type KelasNestedRaw    = { id: string; nama: string; jenjang: string; warna: str
 type SiswaNestedRaw    = { id: string; nama: string; nis: string | null; no_wa: string | null; nama_wali: string | null; status: string | null; kelas_terakhir: string | null; kelas: KelasNestedRaw | null }
 type TagihanItemRaw    = { id: string; komponen_id: string | null; nama_komponen: string; nominal: number; potongan: number }
 type BayarTagihanRaw   = { id: string; tagihan_id: string; jumlah: number; alokasi: unknown }
-type TagihanRawRow     = { id: string; total_nominal: number; status: string; jatuh_tempo: string | null; payment_token: string | null; tagihan_item: TagihanItemRaw[]; siswa: SiswaNestedRaw | null }
+type TagihanRawRow     = { id: string; total_nominal: number; status: string; created_at: string | null; jatuh_tempo: string | null; payment_token: string | null; tagihan_item: TagihanItemRaw[]; siswa: SiswaNestedRaw | null }
 type RiwayatRow        = { siswa_id: string; bulan: number; tahun: number; tagihan_item: { komponen_id: string | null }[] }
 type TunggakanRaw      = { id: string; siswa_id: string; status: string; bulan: number; tahun: number; jatuh_tempo: string | null; total_nominal: number; payment_token: string | null; siswa: { status: string | null } | null }
 /** Tagihan siswa yang belum lunas beserta sisanya, bahan lib/tagihanTertagih */
 type TagihanSiswaSisa  = TagihanSisa & { payment_token: string | null }
 type BeasiswaSiswaRaw  = { siswa_id: string; beasiswa: { jenis_potongan: 'persen' | 'nominal'; persen: number | null; nominal: number | null; beasiswa_komponen: { komponen_id: string }[] } | null }
 type IndividuSiswaRaw  = { siswa_id: string; komponen_id: string; nominal: number; komponen: { nama: string; jenis: string } | null }
-type PaketNominalRaw   = { paket_kelas: { kelas_id: string }[]; paket_komponen: { komponen_id: string; nominal: number }[] }
+type PaketNominalRaw   = { paket_kelas: { kelas_id: string }[]; paket_komponen: { komponen_id: string; nominal: number; komponen: { jenis: string } | null }[] }
 type CatatSiswaResult  = { id: string; nama: string; nis: string | null; no_wa: string | null; nama_wali: string | null; kelas: { id: string; nama: string; warna: string } | null }
 type PembayaranRow     = { id: string; jumlah: number; metode: string; tanggal_bayar: string; catatan: string | null; alokasi: unknown }
 /** Tagihan bulan ini di modal Catat Pembayaran — untuk ringkasan dan riwayatnya */
@@ -260,6 +285,11 @@ function TagihanAktifContent() {
   // bersisa — muatTertagih, sama dengan halaman bayar wali
   const [catatDaftar,    setCatatDaftar]    = useState<TagihanBayar[]>([])
   const [catatMuat,      setCatatMuat]      = useState<'memuat' | 'siap' | 'gagal'>('memuat')
+  // Bulan yang belum tiba, bisa dibayar di muka (lib/bayarDiMuka). Dimuat terpisah: kalau
+  // gagal, tagihan yang sudah terbit tetap bisa dibayar.
+  const [catatDepan,     setCatatDepan]     = useState<DataDiMuka>({ bulan: [], tanpaPaket: false })
+  const [catatDepanMuat, setCatatDepanMuat] = useState<'memuat' | 'siap' | 'gagal'>('memuat')
+  const [catatDepanBuka, setCatatDepanBuka] = useState(false)
   // Yang dicentang (kunciUnit): satu komponen, atau satu tagihan yang dibayar utuh
   const [catatDipilih,   setCatatDipilih]   = useState<Set<string>>(new Set())
   const [catatGalat,     setCatatGalat]     = useState('')
@@ -303,7 +333,7 @@ function TagihanAktifContent() {
         .from('tagihan')
         // kelas_terakhir: alias kolom teks `siswa.kelas` — snapshot kelas terakhir alumni.
         // Perlu di-alias karena `kelas` sudah dipakai sebagai alias relasi kelas_id.
-        .select('id, total_nominal, status, jatuh_tempo, payment_token, tagihan_item(id, komponen_id, nama_komponen, nominal, potongan), siswa:siswa_id(id, nama, nis, no_wa, nama_wali, status, kelas_terakhir:kelas, kelas:kelas_id(id, nama, jenjang, warna))')
+        .select('id, total_nominal, status, created_at, jatuh_tempo, payment_token, tagihan_item(id, komponen_id, nama_komponen, nominal, potongan), siswa:siswa_id(id, nama, nis, no_wa, nama_wali, status, kelas_terakhir:kelas, kelas:kelas_id(id, nama, jenjang, warna))')
         .eq('sekolah_id', sid)
         .eq('bulan', bulan)
         .eq('tahun', tahun)
@@ -380,7 +410,7 @@ function TagihanAktifContent() {
       // komponen individu mengganti nominal paket atau ditambahkan
       supabase
         .from('paket')
-        .select('paket_kelas(kelas_id), paket_komponen(komponen_id, nominal)')
+        .select('paket_kelas(kelas_id), paket_komponen(komponen_id, nominal, komponen:komponen_id(jenis))')
         .eq('sekolah_id', sid)
         .eq('tahun_ajaran', ta?.nama ?? '')
         .limit(100),
@@ -407,9 +437,10 @@ function TagihanAktifContent() {
     const bayarTagihan = new Map<string, BayarTagihanRaw[]>()
     for (const p of bayarRes.data) bayarTagihan.set(p.tagihan_id, [...(bayarTagihan.get(p.tagihan_id) ?? []), p])
 
-    const kelasPaketMap = new Map<string, { komponen_id: string; nominal: number }[]>()
+    const kelasPaketMap = new Map<string, { komponen_id: string; nominal: number; jenis: string }[]>()
     for (const p of (paketRes.data ?? []) as unknown as PaketNominalRaw[]) {
-      for (const pk of p.paket_kelas) kelasPaketMap.set(pk.kelas_id, p.paket_komponen)
+      const komponen = p.paket_komponen.map(k => ({ komponen_id: k.komponen_id, nominal: k.nominal, jenis: k.komponen?.jenis ?? '' }))
+      for (const pk of p.paket_kelas) kelasPaketMap.set(pk.kelas_id, komponen)
     }
 
     const siswaBeasiswaMap = new Map<string, PotonganBeasiswa[]>()
@@ -438,6 +469,10 @@ function TagihanAktifContent() {
     // tagihan id → total yang seharusnya
     const totalSeharusnya = new Map<string, number>()
     const belumSesuai: string[] = []
+    // Tagihan yang terbit lewat bayar di muka dilengkapi saat bulannya tiba
+    const saatTiba = (r: TagihanRawRow) => komponenSaatTiba(
+      { bulan, tahun, created_at: r.created_at },
+      kelasPaketMap.get(r.siswa?.kelas?.id ?? '') ?? [], siswaIndividuMap.get(r.siswa?.id ?? '') ?? [])
     if (dataLengkap) {
       for (const r of rows.filter(x => x.status === 'lunas')) {
         const siswaId = r.siswa?.id ?? ''
@@ -446,6 +481,7 @@ function TagihanAktifContent() {
           rincian:    r.tagihan_item ?? [],
           pembayaran: bayarTagihan.get(r.id) ?? [],
           individu:   siswaIndividuMap.get(siswaId) ?? [],
+          saatTiba:   saatTiba(r),
           beasiswa:   siswaBeasiswaMap.get(siswaId) ?? [],
           ta, riwayat,
         })
@@ -460,6 +496,7 @@ function TagihanAktifContent() {
           rincian:  items,
           terbayar: new Set(items.flatMap((it, i) => penuh.has(it.id) ? [i] : [])),
           individu: siswaIndividuMap.get(siswaId) ?? [],
+          saatTiba: saatTiba(r),
           paket:    kelasPaketMap.get(r.siswa?.kelas?.id ?? '') ?? [],
           beasiswa: siswaBeasiswaMap.get(siswaId) ?? [],
           ta, riwayat,
@@ -543,7 +580,7 @@ function TagihanAktifContent() {
       const sebelumnyaDaftar = tagihanTertagih(semua, ini).daftar
         .filter(t => t.id !== ini.id)
         .map(t => ({ bulan: t.bulan, tahun: t.tahun, sisa: sisaTagihan(t), belumJatuhTempo: !tunggakanSebelum(t, periodeIni, sekarang) }))
-      const tautan           = tagihanTautan(semua)
+      const tautan           = tagihanTautan(semua, sekarang)
       return {
         tagihan_id:    r.id,
         siswa_id:      siswaId,
@@ -865,6 +902,8 @@ function TagihanAktifContent() {
     setCatatTagihan(null)
     setCatatRiwayat([])
     setCatatDaftar([])
+    setCatatDepan({ bulan: [], tanpaPaket: false })
+    setCatatDepanBuka(false)
     setCatatMuat('memuat')
     setCatatJumlah('')
     setCatatTanggal('')
@@ -881,10 +920,37 @@ function TagihanAktifContent() {
     setCatatTagihan(null)
     setCatatRiwayat([])
     setCatatDaftar([])
+    setCatatDepan({ bulan: [], tanpaPaket: false })
+    setCatatDepanBuka(false)
     setCatatDipilih(new Set())
     setCatatJumlah('')
     setCatatGalat('')
     setCatatQuery('')
+  }
+
+  /** Bulan yang belum tiba untuk siswa itu; hasil untuk siswa yang sudah diganti diabaikan */
+  const muatCatatDepan = async (siswaId: string, urutan: number) => {
+    setCatatDepanMuat('memuat')
+    const r = await panggilDiMuka<DataDiMuka>('GET', `siswa_id=${encodeURIComponent(siswaId)}`)
+    if (urutan !== catatMuatRef.current) return
+    setCatatDepan(r.data ?? { bulan: [], tanpaPaket: false })
+    setCatatDepanMuat(r.data ? 'siap' : 'gagal')
+  }
+
+  /** Batalkan pembayaran bulan yang belum tiba, lalu muat ulang pilihannya */
+  const batalkanDiMuka = async (p: PembayaranDiMuka): Promise<string | null> => {
+    const urutan = catatMuatRef.current
+    const r = await panggilDiMuka<{ tagihanDihapus: boolean }>('DELETE', `pembayaran_id=${encodeURIComponent(p.id)}`)
+    if (!r.data) return r.error
+    if (!catatSelected || urutan !== catatMuatRef.current) return null
+    // Sisa dan id bulannya bisa berubah, jadi centang bulan depan dikosongkan
+    const depan = new Set(catatDepan.bulan.map(b => b.id))
+    const tetap = new Set(catatUnits.filter(u => catatDipilih.has(kunciUnit(u)) && !depan.has(u.tagihan_id)).map(kunciUnit))
+    const total = catatUnits.filter(u => tetap.has(kunciUnit(u))).reduce((s, u) => s + u.sisa, 0)
+    setCatatDipilih(tetap)
+    setCatatJumlah(total > 0 ? String(total) : '')
+    await muatCatatDepan(catatSelected.id, urutan)
+    return null
   }
 
   const selectCatatSiswa = async (siswa: CatatSiswaResult) => {
@@ -896,9 +962,12 @@ function TagihanAktifContent() {
     setCatatTagihan(null)
     setCatatRiwayat([])
     setCatatDaftar([])
+    setCatatDepan({ bulan: [], tanpaPaket: false })
+    setCatatDepanBuka(false)
     setCatatDipilih(new Set())
     setCatatJumlah('')
     setCatatMuat('memuat')
+    void muatCatatDepan(siswa.id, urutan)
     // Tanggal lokal, bukan UTC — toISOString() memberi tanggal kemarin sebelum pukul 07.00 WIB
     setCatatTanggal(new Date().toLocaleDateString('en-CA'))
     const { data: tRow, error: tErr } = await supabase
@@ -934,6 +1003,8 @@ function TagihanAktifContent() {
     setCatatTagihan(t)
     setCatatRiwayat(riwayat)
     setCatatDaftar(tertagih.data.daftar)
+    // Semua yang terbit sudah lunas: yang tersisa hanya membayar bulan berikutnya
+    if (tertagih.data.daftar.length === 0) setCatatDepanBuka(true)
     // Tidak ada yang tercentang di awal (masukan bendahara, 29 Nov 2026 — dulu semua
     // tercentang): yang dicentang hanya yang benar-benar dibayar, jadi tidak ada komponen
     // yang ikut tercatat lunas karena lupa dimatikan. Halaman bayar wali tetap tercentang semua.
@@ -964,6 +1035,25 @@ function TagihanAktifContent() {
     }
     setCatatGalat('')
     setCatatSaving(true)
+
+    // Ada bulan yang belum tiba: server yang membuat tagihannya bersama pembayarannya, dan
+    // seluruh pembayaran ini (juga untuk tagihan yang sudah terbit) dicatat di sana sekaligus
+    const depan = new Set(catatDepan.bulan.map(b => b.id))
+    if (catatUnitDipilih.some(u => depan.has(u.tagihan_id))) {
+      const kiriman: SimpanDiMuka = {
+        siswa_id: catatSelected.id,
+        pilihan:  catatUnitDipilih.map(u => ({ tagihan_id: u.tagihan_id, tagihan_item_id: u.tagihan_item_id })),
+        batas:    catatBatas, jumlah, tanggal: catatTanggal, metode: catatMetode, catatan: catatCatatan,
+      }
+      const r = await panggilDiMuka<{ bulan: number }>('POST', '', kiriman)
+      setCatatSaving(false)
+      if (!r.data) { setCatatGalat(r.error ?? 'Pembayaran gagal disimpan.'); return }
+      resetCatatModal()
+      setShowCatatModal(false)
+      loadTagihan(sekolahId, bulanIni, tahunIni)
+      return
+    }
+
     const { data: { user } } = await supabase.auth.getUser()
     const tanggalBayar = new Date(catatTanggal).toISOString()
     // Dibagi dengan aturan halaman bayar wali dan verifikasi bukti: bulan terlama dulu, lalu
@@ -1140,7 +1230,7 @@ function TagihanAktifContent() {
   const catatAdaBelumTempo  = catatTunggakan.some(catatBelumTempo)
   // Komponen — atau tagihan utuh — yang masih bersisa, dalam urutan pembagian
   // (lib/rincianKomponen): bulan terlama dulu, lalu urutan komponen
-  const catatUnits       = unitBayar(catatDaftar)
+  const catatUnits       = unitBayar([...catatDaftar, ...catatDepan.bulan])
   const catatUnitDipilih = catatUnits.filter(u => catatDipilih.has(kunciUnit(u)))
   const catatBatas       = catatUnitDipilih.reduce((s, u) => s + u.sisa, 0)
   // Pratinjau pembagian untuk pembayaran sebagian, sama dengan pratinjau cicilan wali
@@ -1771,6 +1861,22 @@ function TagihanAktifContent() {
                   </div>
                 )}
               </>
+            )}
+
+            {catatSiap && catatSelected && (
+              <BulanBerikutnya key={catatSelected.id}
+                status={catatDepanMuat} bulan={catatDepan.bulan} tanpaPaket={catatDepan.tanpaPaket}
+                buka={catatDepanBuka} ubahBuka={() => setCatatDepanBuka(prev => !prev)}
+                muatUlang={() => { void muatCatatDepan(catatSelected.id, catatMuatRef.current) }}
+                tombolSemua={(daftar: BulanDiMuka[]) => (
+                  <TombolSemuaCatat kunci={daftar.flatMap(kunciTagihan)} dipilih={catatDipilih} ubah={ubahCatat} warna="#1E40AF"
+                    label={{ pilih: 'Pilih semua', kosong: 'Kosongkan' }} />
+                )}
+                pilihan={t => (
+                  <PilihanTagihanCatat t={t} dipilih={catatDipilih} ubah={ubahCatat}
+                    warnaTeks="#374151" warnaNilai="#1E40AF" garis="1px dashed #DBEAFE" />
+                )}
+                batalkan={batalkanDiMuka} terkunci={catatSaving} />
             )}
 
             {catatSiap && catatSelected && catatUnits.length > 0 && (

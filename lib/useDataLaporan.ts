@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { supabase } from './supabase'
 import { ambilSemua } from './ambilSemua'
-import { gabungPembayaran, type KolomPembayaran } from './metrikLaporan'
+import { belumTiba, gabungPembayaran, type KolomPembayaran } from './metrikLaporan'
 
 // Data bersama halaman laporan di semua level drill-down. Tiap level hanya
 // menyaring baris yang sama — rumusnya ada di lib/metrikLaporan, bukan di sini.
@@ -144,10 +144,16 @@ export function useDataLaporan(opsi: { siswaId?: string } = {}) {
   }, [sekolahId, siswaId])
 
   // Tagihan + total pembayaran + tanggal bayar terakhir
-  const rows = useMemo<TagihanLaporan[]>(
+  const semua = useMemo<TagihanLaporan[]>(
     () => gabungPembayaran(tagihanRaw.map(t => ({ ...t, is_alumni: t.siswa?.status === 'alumni' })), pembayaranRaw),
     [tagihanRaw, pembayaranRaw],
   )
+  // Bulan yang belum tiba (dibayar di muka, lib/bayarDiMuka) dipisah di sini supaya tidak
+  // ada metrik yang menghitungnya: tagihan terakhir siswa menentukan statusnya, jadi Maret
+  // yang sudah dibayar membuat siswa tampak lunas padahal bulan ini belum. Uangnya tetap
+  // masuk Total pemasukan dan rincian "Dibayar di muka".
+  const rows   = useMemo(() => semua.filter(t => !belumTiba(t, sekarang)), [semua, sekarang])
+  const diMuka = useMemo(() => semua.filter(t => belumTiba(t, sekarang)), [semua, sekarang])
 
-  return { sekolahId, namaSekolah, loading, rows, pembayaran: pembayaranRaw, kelas, activeTA, archivedTAs, sekarang }
+  return { sekolahId, namaSekolah, loading, rows, diMuka, pembayaran: pembayaranRaw, kelas, activeTA, archivedTAs, sekarang }
 }

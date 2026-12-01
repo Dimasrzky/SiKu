@@ -68,9 +68,12 @@ const BarisRincian = ({ warna, label, nilai, warnaNilai = WARNA.abu }: { warna: 
  * Tunggakan sebelum tahun ajaran terpilih tampil di baris tersendiri, di luar totalnya,
  * dan hanya kalau ada (keputusan user 29 Nov 2026) — sama dengan kartu di Dashboard.
  */
-export const KartuRingkasanUtama = ({ ringkasan, pemasukan, tahunSebelumnya }: {
+export const KartuRingkasanUtama = ({ ringkasan, pemasukan, diMuka, tahunSebelumnya }: {
   ringkasan: RingkasanMetrik
+  /** Termasuk `diMuka` */
   pemasukan: { total: number; transaksi: number }
+  /** Bagian pemasukan untuk bulan yang belum tiba (lib/bayarDiMuka) */
+  diMuka: number
   /** tunggakanTahunSebelumnya (lib/metrikLaporan) */
   tahunSebelumnya: number
 }) => {
@@ -85,6 +88,7 @@ export const KartuRingkasanUtama = ({ ringkasan, pemasukan, tahunSebelumnya }: {
         <div style={sIsiMetrik}>
           <div style={{ ...sNilaiMetrik, ...sGarisBawah }}>{fmt(pemasukan.total)}</div>
           <div style={{ ...sKetMetrik, marginTop: '0.85rem' }}>Dari {pemasukan.transaksi} transaksi</div>
+          {diMuka > 0 && <div style={sKetMetrik}>Termasuk {fmt(diMuka)} dibayar di muka</div>}
         </div>
       </div>
 

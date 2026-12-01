@@ -11,9 +11,12 @@ import { sKartu, sKepalaKartu, sJudulKartu, sIkonKartu, sNilaiKartu, sKetKartu, 
  * Halaman Laporan utama memakai KartuRingkasanUtama (RingkasanUtama.tsx): tiga kartu
  * tanpa Ketepatan waktu — di level Kelas, status "Lancar" dibaca dari ketepatan waktu.
  */
-export function KartuRingkasan({ ringkasan, pemasukan }: {
+export function KartuRingkasan({ ringkasan, pemasukan, diMuka }: {
   ringkasan: RingkasanMetrik
+  /** Termasuk `diMuka` */
   pemasukan: { total: number; transaksi: number }
+  /** Bagian pemasukan untuk bulan yang belum tiba (lib/bayarDiMuka) */
+  diMuka:    number
 }) {
   return (
     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(230px, 1fr))', gap: '1.25rem', marginBottom: '0.9rem' }}>
@@ -28,6 +31,7 @@ export function KartuRingkasan({ ringkasan, pemasukan }: {
         </div>
         <div style={sNilaiKartu}>{fmt(pemasukan.total)}</div>
         <div style={sKetKartu}>Dari {pemasukan.transaksi} transaksi</div>
+        {diMuka > 0 && <div style={sKetKartu}>Termasuk {fmt(diMuka)} dibayar di muka</div>}
       </div>
 
       {/* Tingkat Pelunasan — hanya tagihan yang sudah jatuh tempo */}

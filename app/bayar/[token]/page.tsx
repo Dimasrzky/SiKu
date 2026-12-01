@@ -3,7 +3,7 @@ import { notFound } from 'next/navigation'
 import { createServiceClient } from '@/lib/supabase-service'
 import { kunciUnit, rentangRencana, unitBayar, type PilihanBayar } from '@/lib/rincianKomponen'
 import { muatBuktiMenunggu, muatTertagih, rincianSisa, sisaTagihan, type TagihanBayar } from '@/lib/tagihanTertagih'
-import { adalahTunggakan } from '@/lib/metrikLaporan'
+import { adalahTunggakan, belumTiba } from '@/lib/metrikLaporan'
 import { JABATAN } from '@/lib/jabatan'
 import BayarWizard from './BayarWizard'
 import BayarHeader from './BayarHeader'
@@ -229,6 +229,21 @@ export default async function BayarPage({ params }: { params: Promise<{ token: s
         <div style={{ background: '#fff', borderRadius: 10, boxShadow: '0 0 6px #21386b7b', padding: '2rem 1.5rem', textAlign: 'center' }}>
           <div style={{ fontWeight: 800, fontSize: '0.95rem', color: '#1A2C4E' }}>Rincian tagihan gagal dimuat</div>
           <div style={{ fontSize: '0.8rem', color: '#64748B', marginTop: 6 }}>Silakan muat ulang halaman ini beberapa saat lagi.</div>
+        </div>
+      </PageShell>
+    )
+  }
+
+  // Bulannya belum tiba (dibayar di muka, masih bersisa) dan bulan lain sudah lunas: belum
+  // ada yang ditagih, jadi tidak ada formulir bayar
+  if (tertagih.daftar.length === 0 && belumTiba(tagihan, sekarang)) {
+    return (
+      <PageShell headerProps={headerProps} footerProps={footerProps}>
+        <div style={{ background: '#fff', borderRadius: 10, boxShadow: '0 0 6px #21386b7b', padding: '2rem 1.5rem', textAlign: 'center' }}>
+          <div style={{ fontWeight: 800, fontSize: '0.95rem', color: '#1A2C4E' }}>Belum ada tagihan yang perlu dibayar</div>
+          <div style={{ fontSize: '0.8rem', color: '#64748B', marginTop: 6, lineHeight: 1.6 }}>
+            Tagihan pada tautan ini baru bisa dibayar saat bulannya tiba. Untuk membayar lebih awal, silakan hubungi bagian TU sekolah.
+          </div>
         </div>
       </PageShell>
     )

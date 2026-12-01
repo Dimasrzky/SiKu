@@ -98,6 +98,7 @@ function tulisSatuKolom(m: MetrikUtama, gabungan: MetrikUtama, judulBagian: Judu
   const { ringkasan, pemasukan } = m
   tabel([['Ringkasan', 'Nilai']], [
     ['Total Pemasukan', fmt(pemasukan.total)],
+    ['Termasuk Dibayar di Muka', m.diMuka.total > 0 ? `${fmt(m.diMuka.total)} (${m.diMuka.siswa} siswa)` : '-'],
     ['Dari Transaksi', `${pemasukan.transaksi} transaksi`],
     ['Tingkat Pelunasan (tagihan jatuh tempo)', ringkasan.tingkatPelunasan === null
       ? 'Belum ada tagihan jatuh tempo'
@@ -112,7 +113,14 @@ function tulisSatuKolom(m: MetrikUtama, gabungan: MetrikUtama, judulBagian: Judu
     ['Akan Masuk (belum jatuh tempo)', fmt(ringkasan.akanMasuk)],
   ])
 
-  judulBagian('Komposisi Status Pembayaran', false)
+  if (m.diMuka.total > 0) {
+    judulBagian('Dibayar di Muka (bulan yang belum tiba)', false)
+    tabel([['Bulan yang Dibayar', 'Siswa', 'Diterima']],
+      m.diMuka.bulan.map(b => [`${BULAN_PANJANG[b.bulan]} ${b.tahun}`, String(b.siswa), fmt(b.total)]))
+  }
+
+  // Tanpa tabel di muka, judul ini selalu muat di halaman pertama
+  judulBagian('Komposisi Status Pembayaran', m.diMuka.total > 0)
   tabel([['Status', 'Jumlah Tagihan']], m.komposisiTagihan.map(d => [d.label, String(d.value)]))
 
   judulBagian('Tagihan vs Realisasi per Bulan Jatuh Tempo (12 Bulan Terakhir)')
@@ -183,6 +191,7 @@ function tulisPerKomponen(o: OpsiLaporanUtama, judulBagian: JudulBagian, tabel: 
 
   tabel([['Ringkasan', ...kolom.map(k => k.label)]], [
     baris('Total Pemasukan', m => fmt(m.pemasukan.total)),
+    baris('Termasuk Dibayar di Muka', m => m.diMuka.total > 0 ? fmt(m.diMuka.total) : '-'),
     baris('Dari Transaksi', m => `${m.pemasukan.transaksi} transaksi`),
     baris('Tingkat Pelunasan (tagihan jatuh tempo)', m => formatPersen(m.ringkasan.tingkatPelunasan)),
     baris('Terbayar (tagihan jatuh tempo)', m => fmt(m.ringkasan.terbayarJatuhTempo)),
@@ -196,7 +205,16 @@ function tulisPerKomponen(o: OpsiLaporanUtama, judulBagian: JudulBagian, tabel: 
     baris('Akan Masuk (belum jatuh tempo)', m => fmt(m.ringkasan.akanMasuk)),
   ], kolomRata(lebarIsi, 70, kolom.length))
 
-  judulBagian('Komposisi Status Pembayaran (jumlah tagihan)', false)
+  if (o.gabungan.diMuka.total > 0) {
+    judulBagian('Dibayar di Muka per Bulan yang Dibayar', false)
+    tabel([['Bulan', ...kolom.map(k => k.label)]],
+      o.gabungan.diMuka.bulan.map(b => baris(`${BULAN_PANJANG[b.bulan]} ${b.tahun}`, m => {
+        const nilai = m.diMuka.bulan.find(x => x.bulan === b.bulan && x.tahun === b.tahun)?.total ?? 0
+        return nilai > 0 ? fmt(nilai) : '-'
+      })), kolomRata(lebarIsi, 70, kolom.length))
+  }
+
+  judulBagian('Komposisi Status Pembayaran (jumlah tagihan)', o.gabungan.diMuka.total > 0)
   tabel([['Status', ...kolom.map(k => k.label)]],
     kolom[0].m.komposisiTagihan.map((d, i) => [d.label, ...kolom.map(k => String(k.m.komposisiTagihan[i]?.value ?? 0))]),
     kolomRata(lebarIsi, 70, kolom.length))

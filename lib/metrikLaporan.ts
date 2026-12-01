@@ -77,12 +77,21 @@ const sisaTagihan = (t: TagihanSisaDasar) => Math.max(0, t.total_nominal - t.ter
 const sudahLunas  = (t: TagihanSisaDasar) => t.status === 'lunas'
 
 /**
+ * Bulan tagihannya belum tiba menurut kalender WIB. Tagihan seperti ini hanya ada karena
+ * dibayar di muka (lib/bayarDiMuka): sisanya belum ditagih di mana pun sampai bulannya tiba.
+ */
+export function belumTiba(t: { bulan: number; tahun: number }, sekarang: Date): boolean {
+  const [tahunIni, bulanIni] = tanggalWIB(sekarang).split('-').map(Number)
+  return periodeIndex(t.bulan, t.tahun) > periodeIndex(bulanIni, tahunIni)
+}
+
+/**
  * Tagihan yang sudah masuk hitungan jatuh tempo: akhir hari jatuh temponya sudah
  * lewat, atau siswanya sudah alumni — aturan yang sama dengan statusEfektif.
  * Hari jatuh tempo itu sendiri belum dihitung, orang tua masih punya waktu.
  */
 export const sudahJatuhTempo = (t: TagihanSisaDasar, sekarang: Date): boolean =>
-  t.is_alumni || lewatJatuhTempo(t, sekarang)
+  (t.is_alumni && !belumTiba(t, sekarang)) || lewatJatuhTempo(t, sekarang)
 
 /** Tunggakan berjalan: sudah jatuh tempo, belum lunas, dan masih bersisa. */
 export const adalahTunggakan = (t: TagihanSisaDasar, sekarang: Date): boolean =>

@@ -10,7 +10,9 @@ import { useDataLaporan, type TagihanLaporan } from '@/lib/useDataLaporan'
 import { useFilterLaporan } from '@/lib/useFilterLaporan'
 import { HeaderLaporan } from '@/components/laporan/HeaderLaporan'
 import { FilterLaporan } from '@/components/laporan/FilterLaporan'
+import { ringkasDiMuka } from '@/lib/bayarDiMuka'
 import { KartuRingkasan } from '@/components/laporan/KartuRingkasan'
+import { KartuDiMuka } from '@/components/laporan/KartuDiMuka'
 import { TrenTagihanChart } from '@/components/laporan/TrenTagihanChart'
 import { sKartu, sBingkai, sJudulPanel, sSubjudulPanel } from '@/components/laporan/gayaLaporan'
 import { SkeletonLaporanJenjang } from '@/components/skeleton/SkeletonLaporan'
@@ -58,7 +60,7 @@ function LaporanJenjangContent() {
   const params  = useParams<{ jenjang: string }>()
   const jenjang = decodeURIComponent(params.jenjang)
 
-  const { loading, rows, kelas, activeTA, archivedTAs, sekarang } = useDataLaporan()
+  const { loading, rows, diMuka, kelas, activeTA, archivedTAs, sekarang } = useDataLaporan()
   const filter = useFilterLaporan(activeTA, archivedTAs, sekarang)
   const { taTerpilih, taArsipTerpilih, selectedFilter, dalamPeriode, qsFilter } = filter
 
@@ -72,7 +74,9 @@ function LaporanJenjangContent() {
   const periodRows = useMemo(() => milikJenjang.filter(dalamPeriode), [milikJenjang, dalamPeriode])
 
   const ringkasan = useMemo(() => hitungRingkasan(periodRows, sekarang), [periodRows, sekarang])
-  const pemasukan = useMemo(() => hitungPemasukan(periodRows), [periodRows])
+  const periodDiMuka = useMemo(() => diMuka.filter(t => t.kelas_id !== null && kelas.get(t.kelas_id)?.jenjang === jenjang && dalamPeriode(t)), [diMuka, kelas, jenjang, dalamPeriode])
+  const ringkasMuka = useMemo(() => ringkasDiMuka(periodDiMuka), [periodDiMuka])
+  const pemasukan  = useMemo(() => hitungPemasukan([...periodRows, ...periodDiMuka]), [periodRows, periodDiMuka])
 
   const akhirTA = taTerpilih?.tanggal_selesai ?? null
   const tren = useMemo(
@@ -145,7 +149,8 @@ function LaporanJenjangContent() {
         </div>
       ) : (
         <div style={sBingkai}>
-          <KartuRingkasan ringkasan={ringkasan} pemasukan={pemasukan} />
+          <KartuRingkasan ringkasan={ringkasan} pemasukan={pemasukan} diMuka={ringkasMuka.total} />
+          <KartuDiMuka data={ringkasMuka} />
 
           {/* Ranking kelas — perbandingan, bukan hanya tren (prinsip 2) */}
           <div style={sKartu}>

@@ -30,6 +30,10 @@ import { bacaAlokasi, rincianKomponen, type AlokasiKomponen, type ItemRincian } 
 // - potongan untuk tagihan bulan-bulan lalu tetap tidak pernah masuk sendiri. Bendahara
 //   memilihnya satu per satu (lib/potonganSebelumnya).
 //
+// Tagihan yang dibuat lebih dulu karena dibayar di muka hanya berisi komponen bulanan. Saat
+// bulannya tiba, komponen lain yang ditagihkan bulan itu ditambahkan lewat `saatTiba`
+// (lib/bayarDiMuka komponenSaatTiba) — lunas atau belum.
+//
 // Beasiswa, komponen individu, dan paket yang dipakai adalah keadaan HARI INI. Itu sebabnya
 // cakupannya sempit: memakainya pada bulan lalu mencabut potongan dari bulan saat
 // beasiswa masih berlaku, atau menambah komponen baru ke tagihan yang sudah dibayar.
@@ -204,13 +208,20 @@ export function susulanTagihanLunas(a: {
   rincian:        (ItemRincian & { komponen_id: string | null })[]
   pembayaran:     { id: string; jumlah: number; alokasi: unknown }[]
   individu:       KomponenIndividu[]
+  /** Komponen lengkap tagihan yang terbit lewat bayar di muka; kosong untuk tagihan lain */
+  saatTiba:       KomponenIndividu[]
   beasiswa:       PotonganBeasiswa[]
   ta:             PeriodeTahunAjaran | null
   riwayat:        RiwayatTagih
 }): SusulanLunas | null {
   const tercatat = new Set(a.rincian.map(i => i.komponen_id))
-  const susulan  = a.individu.filter(k => bukanBulanan(k.jenis) && !tercatat.has(k.komponen_id)
-    && komponenDitagihkan(k.jenis, a.bulan, a.tahun, a.ta, a.siswaId, k.komponen_id, a.riwayat))
+  const susulan: KomponenIndividu[] = []
+  for (const k of [...a.individu.filter(x => bukanBulanan(x.jenis)), ...a.saatTiba]) {
+    if (tercatat.has(k.komponen_id)) continue
+    if (!komponenDitagihkan(k.jenis, a.bulan, a.tahun, a.ta, a.siswaId, k.komponen_id, a.riwayat)) continue
+    tercatat.add(k.komponen_id)
+    susulan.push(k)
+  }
   if (susulan.length === 0) return null
 
   const { perKomponen } = potonganPerKomponen(susulan, a.beasiswa)
@@ -274,6 +285,8 @@ export function hitungUlangTagihan<K extends KomponenIndividu>(a: {
   /** Indeks baris `rincian` yang sudah dibayar penuh (komponenTerbayarPenuh) — nominal dan potongannya tidak diubah */
   terbayar:       ReadonlySet<number>
   individu:       K[]
+  /** Komponen lengkap tagihan yang terbit lewat bayar di muka; kosong untuk tagihan lain */
+  saatTiba:       K[]
   /** Komponen paket kelas siswa pada tahun ajaran aktif — WAJIB lengkap: komponen individu rutin yang ada di sini dianggap pengganti nominal, bukan tambahan */
   paket:          KomponenPaket[]
   beasiswa:       PotonganBeasiswa[]
@@ -321,6 +334,12 @@ export function hitungUlangTagihan<K extends KomponenIndividu>(a: {
     // punya pengganti. Yang sekali bayar / per semester ditagih sekarang — ia memang
     // di-assign ke siswa ini, dan tanpa itu tetap ditagih pada tagihan berikutnya.
     if (nominalPaket.has(k.komponen_id) && !bukanBulanan(k.jenis)) continue
+    if (!komponenDitagihkan(k.jenis, a.bulan, a.tahun, a.ta, a.siswaId, k.komponen_id, a.riwayat)) continue
+    tercatat.add(k.komponen_id)
+    susulan.push(k)
+  }
+  for (const k of a.saatTiba) {
+    if (tercatat.has(k.komponen_id)) continue
     if (!komponenDitagihkan(k.jenis, a.bulan, a.tahun, a.ta, a.siswaId, k.komponen_id, a.riwayat)) continue
     tercatat.add(k.komponen_id)
     susulan.push(k)

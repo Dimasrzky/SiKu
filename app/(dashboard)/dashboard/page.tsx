@@ -467,7 +467,8 @@ async function loadDashData(sid: string, siswaTotal: number): Promise<DashData> 
   const semuaTunggakan = tagihanTerbayar
     .filter(t => periodeIndex(t.bulan, t.tahun) < periodeIni
       ? tunggakanSebelum(t, periodeIni, now)
-      : statusEfektif(t.status, lewatJatuhTempo(t, now), t.is_alumni, t.total_nominal) === 'menunggak')
+      : periodeIndex(t.bulan, t.tahun) === periodeIni
+        && statusEfektif(t.status, lewatJatuhTempo(t, now), t.is_alumni, t.total_nominal) === 'menunggak')
     .map(t => ({ ...t, sisa: sisaTagihan(t) }))
     .filter(t => t.sisa > 0)
   // Hanya tahun ajaran aktif — dasar grafik tren, seperti kartu totalnya

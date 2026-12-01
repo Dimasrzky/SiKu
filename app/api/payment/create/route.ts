@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createServiceClient } from '@/lib/supabase-service'
 import { createQrisPayment, createVAPayment, type VAChannel } from '@/lib/ipaymu'
+import { belumTiba } from '@/lib/metrikLaporan'
 import { catatPercobaan, terlaluBanyakPercobaan } from '@/lib/percobaanLogin'
 
 const POLA_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -30,6 +31,8 @@ type TagihanRow = {
   id:                  string
   total_nominal:       number
   status:              string
+  bulan:               number
+  tahun:               number
   sekolah_id:          string
   siswa_id:            string
   payment_token_aktif: boolean
@@ -65,7 +68,7 @@ export async function POST(req: NextRequest) {
 
   const { data: tagihan, error: tagErr } = await supabase
     .from('tagihan')
-    .select('id, total_nominal, status, sekolah_id, siswa_id, payment_token_aktif, siswa:siswa_id(nama, no_wa, nama_wali, kelas:kelas_id(nama))')
+    .select('id, total_nominal, status, bulan, tahun, sekolah_id, siswa_id, payment_token_aktif, siswa:siswa_id(nama, no_wa, nama_wali, kelas:kelas_id(nama))')
     .eq('payment_token', payment_token)
     .single()
 
@@ -77,6 +80,10 @@ export async function POST(req: NextRequest) {
 
   if (t.status === 'lunas') {
     return NextResponse.json({ error: 'Tagihan sudah lunas.' }, { status: 400 })
+  }
+  // Sisa pembayaran di muka baru ditagih saat bulannya tiba (lib/bayarDiMuka)
+  if (belumTiba(t, new Date())) {
+    return NextResponse.json({ error: 'Tagihan ini baru bisa dibayar saat bulannya tiba.' }, { status: 400 })
   }
   if (!t.payment_token_aktif) {
     return NextResponse.json({ error: 'Link pembayaran sudah tidak aktif.' }, { status: 400 })

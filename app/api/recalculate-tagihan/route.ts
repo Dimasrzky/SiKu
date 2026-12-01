@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { ambilPerPotong, ambilSemua } from '@/lib/ambilSemua'
+import { komponenSaatTiba } from '@/lib/bayarDiMuka'
 import { runGenerate } from '@/lib/generateTagihan'
 import {
   bolehDihitungUlang, hitungUlangTagihan, selaraskanRincianLama, susulanTagihanLunas, type PotonganBeasiswa,
@@ -35,6 +36,7 @@ type TagihanRaw = {
   status:        string
   bulan:         number
   tahun:         number
+  created_at:    string | null
   tagihan_item:  TagihanItemRaw[]
   siswa: { id: string; kelas: { id: string } | null } | null
 }
@@ -149,7 +151,7 @@ async function recalculateAll(db: SupabaseClient, sid: string): Promise<number> 
     // Bertahap sampai habis: satu permintaan terpotong diam-diam di batas baris PostgREST
     ambilSemua<TagihanRaw>((dari, sampai) => db
       .from('tagihan')
-      .select('id, total_nominal, status, bulan, tahun, tagihan_item(id, komponen_id, nama_komponen, nominal, potongan), siswa:siswa_id(id, kelas:kelas_id(id))')
+      .select('id, total_nominal, status, bulan, tahun, created_at, tagihan_item(id, komponen_id, nama_komponen, nominal, potongan), siswa:siswa_id(id, kelas:kelas_id(id))')
       .eq('sekolah_id', sid)
       .order('id').range(dari, sampai)),
     db
@@ -335,6 +337,10 @@ async function recalculateAll(db: SupabaseClient, sid: string): Promise<number> 
     siswaIndividuMap.set(row.siswa_id, list)
   }
 
+  // Tagihan yang terbit lewat bayar di muka dilengkapi saat bulannya tiba
+  const saatTiba = (r: TagihanRaw): IndividuSiswa[] => komponenSaatTiba<IndividuSiswa>(
+    r, kelasKompList.get(r.siswa?.kelas?.id ?? '') ?? [], siswaIndividuMap.get(r.siswa?.id ?? '') ?? [])
+
   const hitung = (r: TagihanRaw) => {
     const siswaId = r.siswa?.id ?? ''
     const items   = r.tagihan_item ?? []
@@ -344,6 +350,7 @@ async function recalculateAll(db: SupabaseClient, sid: string): Promise<number> 
       rincian:  items,
       terbayar: new Set(items.flatMap((it, i) => penuh.has(it.id) ? [i] : [])),
       individu: siswaIndividuMap.get(siswaId) ?? [],
+      saatTiba: saatTiba(r),
       paket:    kelasKompList.get(r.siswa?.kelas?.id ?? '') ?? [],
       beasiswa: beasiswaPada(siswaId, today),
       ta, riwayat,
@@ -364,6 +371,7 @@ async function recalculateAll(db: SupabaseClient, sid: string): Promise<number> 
       rincian:    r.tagihan_item ?? [],
       pembayaran: pembayaranTagihan.get(r.id) ?? [],
       individu:   siswaIndividuMap.get(siswaId) ?? [],
+      saatTiba:   saatTiba(r),
       beasiswa:   beasiswaPada(siswaId, today),
       ta, riwayat,
     })
