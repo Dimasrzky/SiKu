@@ -8,6 +8,8 @@ import { supabase } from '@/lib/supabase'
 import { polaIlike } from '@/lib/polaCari'
 import { ambilSemua, ambilPerPotong } from '@/lib/ambilSemua'
 import { galatBesaran } from '@/lib/besaranPotongan'
+import type { SaringPotongan } from '@/lib/potonganSebelumnya'
+import { ModalPotonganSebelumnya } from '@/components/ModalPotonganSebelumnya'
 import { SkeletonBeasiswa } from '@/components/skeleton/SkeletonTagihan'
 
 // ── Types ────────────────────────────────────────────────────────────────────
@@ -150,6 +152,13 @@ export default function BeasiswaPage() {
   const [ptSearchQ,    setPtSearchQ]    = useState('')
   const [ptError,      setPtError]      = useState('')
 
+  // Daftar tagihan bulan sebelumnya yang bisa ikut dipotong — tampil sesudah potongan
+  // disimpan (kalau ada), atau lewat tombolnya untuk potongan yang sudah lama tersimpan
+  const [potongLama, setPotongLama] = useState<{ urutan: number; saring: SaringPotongan; otomatis: boolean } | null>(null)
+  // Urutan baru = diperiksa dari awal, juga kalau pemeriksaan sebelumnya masih berjalan tanpa tampilan
+  const bukaPotongLama = (saring: SaringPotongan, otomatis: boolean) =>
+    setPotongLama(prev => ({ urutan: (prev?.urutan ?? 0) + 1, saring, otomatis }))
+
   const assignTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const ptTimer     = useRef<ReturnType<typeof setTimeout> | null>(null)
 
@@ -270,7 +279,6 @@ export default function BeasiswaPage() {
         .map(k => ({ id: k.id, nama: k.nama, warna: k.kelas_warna ?? '#1A2C4E' }))
       setKomponenList(kompArr)
       setFKomponen(new Set(kompArr.map(k => k.id)))
-      setPtKomponen(new Set(kompArr.map(k => k.id)))
       setKelasList((kelas ?? []) as KelasItem[])
 
       await Promise.all([loadProgram(sid), loadPotongan(sid), loadPenerima(sid)])
@@ -386,6 +394,14 @@ export default function BeasiswaPage() {
 
   // ── Penerima aksi handlers ───────────────────────────────────────────────
 
+  /** Sesudah penerima program disimpan: komponennya dibaca dari programnya */
+  const tawarkanPotongProgram = async (beasiswaId: string, siswaIds: string[]) => {
+    const { data, error } = await supabase.from('beasiswa_komponen').select('komponen_id').eq('beasiswa_id', beasiswaId).limit(200)
+    const komponenIds = ((data ?? []) as { komponen_id: string }[]).map(k => k.komponen_id)
+    // Gagal dibaca: periksa semua potongan siswanya, bukan dilewati diam-diam
+    bukaPotongLama({ siswa_ids: siswaIds, ...(error ? {} : { komponen_ids: komponenIds }) }, true)
+  }
+
   const openEditPenerima = (r: PenerimaRow) => {
     setEditPenerimaTgl(r.berlaku_sampai ?? '')
     setEditPenerima(r)
@@ -398,6 +414,7 @@ export default function BeasiswaPage() {
       await supabase.from('beasiswa_siswa').update({ berlaku_sampai: editPenerimaTgl || null }).eq('id', editPenerima.id)
       await Promise.all([loadProgram(sekolahId), loadPenerima(sekolahId)])
       setEditPenerima(null)
+      await tawarkanPotongProgram(editPenerima.beasiswa_id, [editPenerima.siswa_id])
     } finally { setEditPenerimaSaving(false) }
   }
 
@@ -488,6 +505,7 @@ export default function BeasiswaPage() {
       await loadPotongan(sekolahId)
       setEditPot(null)
       triggerRecalculate()
+      bukaPotongLama({ siswa_ids: [editPot.siswa_id], komponen_ids: [...editPotKomponen] }, true)
     } catch (err) {
       // Potongan pisahan yang belum sempat dipakai siswa ini dibuang lagi
       if (potonganBaru) await hapusPotongan(potonganBaru)
@@ -548,6 +566,7 @@ export default function BeasiswaPage() {
       await Promise.all([loadProgram(sekolahId), loadPenerima(sekolahId)])
       setAssignProg(null)
       triggerRecalculate()
+      await tawarkanPotongProgram(assignProg.id, assignRows.map(r => r.siswa_id))
     } finally { setAssignSaving(false) }
   }
 
@@ -560,7 +579,9 @@ export default function BeasiswaPage() {
       setPtShowForm(false); setPtClosing(false)
       setPtJenjang(''); setPtSearch(''); setPtResults([]); setPtRows([])
       setPtAlasan(''); setPtJenis('persen'); setPtBesaran(''); setPtGlobal(''); setPtError('')
-      setPtKomponen(new Set(komponenList.map(k => k.id)))
+      // Mulai kosong: potongan rupiah dikurangkan dari TIAP komponen yang tercentang, jadi
+      // semua tercentang di awal mudah ikut memotong SPP dan komponen lain (1 Des 2026)
+      setPtKomponen(new Set())
     }, 320)
   }
 
@@ -609,7 +630,10 @@ export default function BeasiswaPage() {
       const gagal  = ptRows.filter((_, i) => !hasil[i])
       const adaYangTersimpan = gagal.length < ptRows.length
       await loadPotongan(sekolahId)
-      if (adaYangTersimpan) triggerRecalculate()
+      if (adaYangTersimpan) {
+        triggerRecalculate()
+        bukaPotongLama({ siswa_ids: ptRows.filter((_, i) => hasil[i]).map(r => r.siswa.id), komponen_ids: komponenIds }, true)
+      }
       if (gagal.length === 0) { closePtForm(); return }
       // Yang berhasil sudah tampil di daftar; form hanya menyisakan siswa yang gagal untuk dicoba lagi
       setPtRows(gagal)
@@ -646,6 +670,9 @@ export default function BeasiswaPage() {
 
   return (
     <div className="dashboard-content">
+      {potongLama && (
+        <ModalPotonganSebelumnya key={potongLama.urutan} saring={potongLama.saring} otomatis={potongLama.otomatis} onTutup={() => setPotongLama(null)} />
+      )}
 
       {/* Header — judul di kiri, tab di kanan */}
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '1rem', flexWrap: 'wrap', marginBottom: '2rem' }}>
@@ -800,6 +827,9 @@ export default function BeasiswaPage() {
                     <div style={{ fontSize: '0.78rem', color: '#64748B' }}>{penerimaList.length} siswa terdaftar di semua program</div>
                   </div>
                 </div>
+                <button onClick={() => bukaPotongLama({}, false)} style={sBtnTinjau}>
+                  Potong tagihan bulan sebelumnya
+                </button>
               </div>
               {/* Filter + Search */}
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0.85rem 1.5rem' }}>
@@ -971,7 +1001,7 @@ export default function BeasiswaPage() {
           ) : potonganList.length > 0 && (
             <div style={{ background: '#fff', border: '1px solid #E2E8F0', borderLeft: '28px solid #1A2C4E', borderRadius: 16, boxShadow: '0 2px 16px rgba(26,44,78,0.08)', overflow: 'hidden' }}>
               {/* Header */}
-              <div style={{ display: 'flex', alignItems: 'center', padding: '1.25rem 1.5rem', borderBottom: '1px solid #F1F5F9' }}>
+              <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem', padding: '1.25rem 1.5rem', borderBottom: '1px solid #F1F5F9' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '1rem', flex: 1 }}>
                   <div style={{ width: 52, height: 52, background: '#1A2C4E', borderRadius: 12, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
                     <Scissors size={22} color="#fff" />
@@ -981,6 +1011,9 @@ export default function BeasiswaPage() {
                     <div style={{ fontSize: '0.83rem', color: '#64748B' }}>Berikan potongan kepada siswa yang membutuhkan</div>
                   </div>
                 </div>
+                <button onClick={() => bukaPotongLama({}, false)} style={sBtnTinjau}>
+                  Potong tagihan bulan sebelumnya
+                </button>
                 {!ptShowForm && (
                   <button onClick={openPtForm} style={{ background: '#1A2C4E', color: '#fff', border: 'none', padding: '0.55rem 1.1rem', borderRadius: 8, fontWeight: 700, fontSize: '0.85rem', cursor: 'pointer', fontFamily: 'inherit', display: 'flex', alignItems: 'center', gap: 7, flexShrink: 0 }}>
                     <Plus size={14} /> Berikan Potongan Individu
@@ -1565,5 +1598,6 @@ const sDivider:   CSSProperties = { height: 1, background: '#F1F5F9', margin: '0
 const sErrorBox:  CSSProperties = { background: '#FEE2E2', color: '#DC2626', borderRadius: 8, padding: '0.6rem 0.875rem', fontSize: '0.8rem', fontWeight: 600 }
 const sBtnOutline:CSSProperties = { background: '#fff', border: '1.5px solid #CBD5E1', color: '#475569', borderRadius: 6, padding: '0.3rem 0.75rem', fontSize: '0.8rem', fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit' }
 const sBtnYellow: CSSProperties = { background: '#F7DD7D', color: '#1A2C4E', border: 'none', padding: '0.55rem 1.1rem', borderRadius: 8, fontWeight: 700, fontSize: '0.875rem', cursor: 'pointer', fontFamily: 'inherit', display: 'flex', alignItems: 'center', gap: 8 }
+const sBtnTinjau: CSSProperties = { background: '#fff', border: '1.5px solid #1A2C4E', color: '#1A2C4E', borderRadius: 8, padding: '0.5rem 1rem', fontSize: '0.85rem', fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit', flexShrink: 0 }
 const sIcon:      CSSProperties = { background: '#F8FAFC', border: '1px solid #E2E8F0', color: '#64748B', borderRadius: 6, padding: '0.3rem', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }
 const sBtnX:      CSSProperties = { background: 'none', border: 'none', cursor: 'pointer', color: '#94A3B8', padding: '0.25rem', display: 'flex' }

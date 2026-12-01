@@ -29,8 +29,13 @@ import {
 // Di tiap tahun ajaran, "Nominal per bulan" komponen rutin diisi SEKALI lalu dipakai bulan
 // baru yang dipilih di petak 12 bulan (keputusan user 29 Nov 2026 — mengisi satu per satu
 // melelahkan). Bulan tersimpan, terkunci, atau yang nominal rutinnya diatur sendiri tidak
-// pernah ikut berubah: sisa utangnya bisa berbeda. Pengecualian dan komponen per semester /
-// sekali bayar diisi lewat "Atur per bulan".
+// pernah ikut berubah: sisa utangnya bisa berbeda. Pengecualian diisi lewat "Atur per bulan".
+//
+// Komponen per semester / sekali bayar (uang masuk, study tour) punya bagian sendiri, "Bukan
+// bulanan", yang selalu terlihat (masukan bendahara, keputusan user 1 Des 2026 — dulu hanya
+// di dalam "Atur per bulan" dan tidak ditemukan): nominalnya diisi sekali dan dicatat di
+// satu bulan yang bisa dipilih. Bulan itu TIDAK ikut terpilih di petak bulan, jadi SPP-nya
+// tidak ikut tertagih (`tanpaRutin`).
 
 export interface SiswaTunggakan {
   id:          string
@@ -189,6 +194,51 @@ type Komponen = BulanTunggakanAwal['komponen'][number]
 /** Ikut "Nominal per bulan": bukan per semester / sekali bayar, yang hanya boleh di satu bulan */
 const adalahRutin = (k: Komponen): boolean => !k.tetap && !k.kunciCakupan
 
+/** Bulan itu berisi komponen per semester / sekali bayar */
+const adaLain = (b: BulanTunggakanAwal, nominal: Record<string, string>): boolean =>
+  b.komponen.some(k => !k.tetap && !adalahRutin(k) && nilai(nominal[k.komponen_id]) > 0)
+
+const komponenCakupan = (b: BulanTunggakanAwal, cakupan: string): Komponen | undefined =>
+  b.komponen.find(k => !k.tetap && k.kunciCakupan === cakupan)
+
+/** Satu isian "Bukan bulanan": komponen per semester (satu per semester) atau sekali bayar */
+interface BarisLain {
+  cakupan: string
+  nama:    string
+  jenis:   string
+  warna:   string | null
+  /** Bulan-bulan cakupannya, terlama dulu */
+  bulan:   BulanTunggakanAwal[]
+}
+
+function susunBarisLain(tampil: BulanTunggakanAwal[]): BarisLain[] {
+  const perCakupan = new Map<string, BarisLain>()
+  for (const b of tampil) {
+    for (const k of b.komponen) {
+      if (k.tetap || !k.kunciCakupan) continue
+      const ada = perCakupan.get(k.kunciCakupan)
+      if (!ada) perCakupan.set(k.kunciCakupan, { cakupan: k.kunciCakupan, nama: k.nama, jenis: k.jenis, warna: k.warna, bulan: [b] })
+      else if (ada.bulan[ada.bulan.length - 1] !== b) ada.bulan.push(b)
+    }
+  }
+  // Kedua semester komponen yang sama berurutan
+  const urutan = [...new Set([...perCakupan.values()].map(x => kunciKomponen(x.nama)))]
+  return [...perCakupan.values()].sort((a, b) => urutan.indexOf(kunciKomponen(a.nama)) - urutan.indexOf(kunciKomponen(b.nama)))
+}
+
+/** Bulan tempat nominalnya tercatat sekarang; selain itu pilihan terakhir, atau bulan pertama yang bisa diisi */
+function bulanBaris(baris: BarisLain, isian: Isian, pilihan: string | undefined): BulanTunggakanAwal | null {
+  const terisi = baris.bulan.find(b => {
+    const isi = isian[kunciBulan(b)]
+    const k   = komponenCakupan(b, baris.cakupan)
+    return !!k && !!isi?.dipilih && nilai(isi.nominal[k.komponen_id]) > 0
+  })
+  if (terisi) return terisi
+  // Bulan tersimpan yang akan dihapus dilewati: mengisinya membatalkan penghapusannya
+  const bisa = baris.bulan.filter(b => bisaDiubah(b) && (b.keadaan === 'kosong' || isian[kunciBulan(b)]?.dipilih))
+  return bisa.find(b => kunciBulan(b) === pilihan) ?? bisa[0] ?? null
+}
+
 /** Isian angka saja tanpa nol di depan; kosong tetap kosong */
 const bersihkanAngka = (ketikan: string): string => {
   const angka = ketikan.replace(/\D/g, '').slice(0, 10)
@@ -271,6 +321,11 @@ export function ModalTunggakanAwal({ tahunAjaran, daftarSiswa, onTutup, onTersim
   // Mengisi komponen per semester / sekali bayar tidak termasuk — kalau termasuk, SPP yang
   // diisi belakangan diam-diam tidak masuk ke bulan itu.
   const [sendiri,     setSendiri]     = useState<Set<string>>(new Set())
+  // Bulan baru yang hanya berisi komponen "Bukan bulanan": tidak terpilih di petak bulan dan
+  // tidak mengikuti nominal per bulan
+  const [tanpaRutin,  setTanpaRutin]  = useState<Set<string>>(new Set())
+  // Bulan yang dipilih untuk isian "Bukan bulanan" yang nominalnya masih kosong (cakupan → kunciBulan)
+  const [bulanLain,   setBulanLain]   = useState<Record<string, string>>({})
   // Nama tahun ajaran yang "Atur per bulan"-nya terbuka
   const [aturBuka,    setAturBuka]    = useState<Set<string>>(new Set())
   const [menyimpan, setMenyimpan] = useState(false)
@@ -309,6 +364,8 @@ export function ModalTunggakanAwal({ tahunAjaran, daftarSiswa, onTutup, onTersim
     setAkanDilepas('')
     setUmum({})
     setSendiri(new Set())
+    setTanpaRutin(new Set())
+    setBulanLain({})
     if (berisi.length > 0) {
       setJawaban('ya')
       setTahunTampil(prev => [...new Set([...prev, ...berisi])])
@@ -329,6 +386,8 @@ export function ModalTunggakanAwal({ tahunAjaran, daftarSiswa, onTutup, onTersim
     setLamaAwal({})
     setUmum({})
     setSendiri(new Set())
+    setTanpaRutin(new Set())
+    setBulanLain({})
     setAturBuka(new Set())
   }
 
@@ -418,6 +477,7 @@ export function ModalTunggakanAwal({ tahunAjaran, daftarSiswa, onTutup, onTersim
     })) }))
     setUmum(prev => ({ ...prev, [t.nama]: {} }))
     setSendiri(prev => new Set([...prev].filter(k => !t.bulan.some(b => kunciBulan(b) === k))))
+    setTanpaRutin(prev => new Set([...prev].filter(k => !t.bulan.some(b => kunciBulan(b) === k))))
     setAturBuka(prev => new Set([...prev].filter(n => n !== t.nama)))
     const keluarkan = () => {
       if (urutan !== urutanRef.current) return
@@ -431,19 +491,82 @@ export function ModalTunggakanAwal({ tahunAjaran, daftarSiswa, onTutup, onTersim
   }
 
   /** Bulan baru yang nominal rutinnya mengikuti nominal per bulan */
-  const mengikuti = (b: BulanTunggakanAwal): boolean => b.keadaan === 'kosong' && !sendiri.has(kunciBulan(b))
+  const mengikuti = (b: BulanTunggakanAwal): boolean =>
+    b.keadaan === 'kosong' && !sendiri.has(kunciBulan(b)) && !tanpaRutin.has(kunciBulan(b))
 
-  /** Pilih atau lepas bulan di tahun ajaran sebelumnya; yang mengikuti langsung terisi */
+  /**
+   * Pilih atau lepas bulan lewat petak bulan; yang mengikuti langsung terisi. Melepas bulan
+   * baru yang juga berisi komponen "Bukan bulanan" hanya melepas bagian bulanannya — uang
+   * masuk yang sudah diisi tidak boleh hilang karena SPP bulan itu batal ditagih.
+   */
   const pilihBulanLama = (t: TahunAjaranLama, daftar: BulanTunggakanAwal[], dipilih: boolean) => {
-    setIsianLama(prev => {
-      const baru = { ...prev }
-      for (const b of daftar) {
-        const isi = { ...prev[kunciBulan(b)], dipilih }
-        baru[kunciBulan(b)] = mengikuti(b) ? terapkanUmum(b, isi, umum[t.nama] ?? {}) : isi
+    const baru        = { ...isianLama }
+    const tanpa       = new Set(tanpaRutin)
+    const sendiriBaru = new Set(sendiri)
+    for (const b of daftar) {
+      const kunci = kunciBulan(b)
+      const isi   = { ...isianLama[kunci], dipilih }
+      if (b.keadaan === 'kosong' && !dipilih && adaLain(b, isi.nominal)) {
+        baru[kunci] = { ...terapkanUmum(b, isi, {}), dipilih: true }
+        tanpa.add(kunci)
+        sendiriBaru.delete(kunci)
+        continue
       }
-      return baru
-    })
+      tanpa.delete(kunci)
+      baru[kunci] = b.keadaan === 'kosong' && !sendiriBaru.has(kunci) ? terapkanUmum(b, isi, umum[t.nama] ?? {}) : isi
+    }
+    setIsianLama(baru)
+    setTanpaRutin(tanpa)
+    setSendiri(sendiriBaru)
     bersihkanPesan()
+  }
+
+  /** Tulis nominal "Bukan bulanan"; bulan baru yang belum dipilih ikut tersimpan tanpa bagian bulanannya */
+  const tulisLain = (perubahan: { b: BulanTunggakanAwal; cakupan: string; nominal: string }[]) => {
+    const baru        = { ...isianLama }
+    const tanpa       = new Set(tanpaRutin)
+    const sendiriBaru = new Set(sendiri)
+    for (const { b, cakupan, nominal } of perubahan) {
+      const kunci = kunciBulan(b)
+      const isi   = baru[kunci]
+      const k     = komponenCakupan(b, cakupan)
+      if (!isi || !k) continue
+      let hasilIsi: IsianBulan = { ...isi, nominal: { ...isi.nominal, [k.komponen_id]: nominal } }
+      if (nilai(nominal) > 0) {
+        if (!isi.dipilih && b.keadaan === 'kosong') {
+          hasilIsi = terapkanUmum(b, hasilIsi, {})
+          tanpa.add(kunci)
+          sendiriBaru.delete(kunci)
+        }
+        hasilIsi = { ...hasilIsi, dipilih: true }
+      } else if (tanpa.has(kunci) && !adaLain(b, hasilIsi.nominal)) {
+        hasilIsi = { ...hasilIsi, dipilih: false }
+        tanpa.delete(kunci)
+      }
+      baru[kunci] = hasilIsi
+    }
+    setIsianLama(baru)
+    setTanpaRutin(tanpa)
+    setSendiri(sendiriBaru)
+    bersihkanPesan()
+  }
+
+  const ubahLain = (baris: BarisLain, b: BulanTunggakanAwal, ketikan: string) => {
+    // Bulannya diingat, supaya tidak berpindah saat nominalnya dikosongkan lalu diketik ulang
+    setBulanLain(prev => ({ ...prev, [baris.cakupan]: kunciBulan(b) }))
+    tulisLain([{ b, cakupan: baris.cakupan, nominal: bersihkanAngka(ketikan) }])
+  }
+
+  const pindahLain = (baris: BarisLain, dari: BulanTunggakanAwal, kunciTujuan: string) => {
+    const tujuan = baris.bulan.find(b => kunciBulan(b) === kunciTujuan)
+    const k      = komponenCakupan(dari, baris.cakupan)
+    if (!tujuan || !k || tujuan === dari) return
+    setBulanLain(prev => ({ ...prev, [baris.cakupan]: kunciTujuan }))
+    const isi     = isianLama[kunciBulan(dari)]
+    const nominal = isi?.dipilih ? isi.nominal[k.komponen_id] ?? '' : ''
+    if (nilai(nominal) > 0) {
+      tulisLain([{ b: dari, cakupan: baris.cakupan, nominal: '' }, { b: tujuan, cakupan: baris.cakupan, nominal }])
+    }
   }
 
   const pilihBulanAktif = (daftar: BulanTunggakanAwal[], dipilih: boolean) => {
@@ -463,7 +586,10 @@ export function ModalTunggakanAwal({ tahunAjaran, daftarSiswa, onTutup, onTersim
 
   const ubahNominalLama = (b: BulanTunggakanAwal, komponenId: string, ketikan: string) => {
     const k = b.komponen.find(x => x.komponen_id === komponenId)
-    if (b.keadaan === 'kosong' && k && adalahRutin(k)) setSendiri(prev => new Set(prev).add(kunciBulan(b)))
+    if (b.keadaan === 'kosong' && k && adalahRutin(k)) {
+      setSendiri(prev => new Set(prev).add(kunciBulan(b)))
+      setTanpaRutin(prev => new Set([...prev].filter(x => x !== kunciBulan(b))))
+    }
     ubahNominal(setIsianLama)(b, komponenId, ketikan)
   }
 
@@ -495,16 +621,23 @@ export function ModalTunggakanAwal({ tahunAjaran, daftarSiswa, onTutup, onTersim
   const jawabanPasti = data && data.tahunLama.length === 0 ? 'tidak' : jawaban
   const denganLama   = jawabanPasti === 'ya'
 
+  // Bulan yang hanya dipilih karena komponen "Bukan bulanan" dan nominalnya sudah dikosongkan
+  // lewat "Atur per bulan" tidak dikirim. Kartunya dibiarkan terbuka selagi diketik ulang.
+  const isianKirim: Isian = Object.fromEntries(Object.entries(isianLama).map(([kunci, isi]) => [
+    kunci,
+    tanpaRutin.has(kunci) && Object.values(isi.nominal).every(n => nilai(n) === 0) ? { ...isi, dipilih: false } : isi,
+  ]))
+
   const semuaLama     = data ? data.tahunLama.flatMap(t => t.bulan) : []
   const kirimanBulan  = data ? susunKiriman(data, isian) : []
   const bulanBerubah  = !!data && JSON.stringify(kirimanBulan) !== kirimanAwal
   // Dihitung juga saat jawabannya "Tidak", untuk mengingatkan ada isian yang tidak ikut disimpan
-  const perubahanLama = data ? susunKirimanLama(data, isianLama, lamaAwal) : []
+  const perubahanLama = data ? susunKirimanLama(data, isianKirim, lamaAwal) : []
   const kirimanLama   = denganLama ? perubahanLama : []
   const berubah       = bulanBerubah || kirimanLama.length > 0
 
   const bulanDipilih = data ? data.bulan.filter(b => bisaDiubah(b) && isian[kunciBulan(b)]?.dipilih) : []
-  const lamaDipilih  = denganLama ? semuaLama.filter(b => bisaDiubah(b) && isianLama[kunciBulan(b)]?.dipilih) : []
+  const lamaDipilih  = denganLama ? semuaLama.filter(b => bisaDiubah(b) && isianKirim[kunciBulan(b)]?.dipilih) : []
   const totalDipilih = bulanDipilih.reduce((s, b) => s + totalBulan(b, isian[kunciBulan(b)]), 0)
     + lamaDipilih.reduce((s, b) => s + totalBulan(b, isianLama[kunciBulan(b)]), 0)
   const dilepas = (daftar: BulanTunggakanAwal[], i: Isian) =>
@@ -526,7 +659,7 @@ export function ModalTunggakanAwal({ tahunAjaran, daftarSiswa, onTutup, onTersim
   const periksaIsian = (d: DataTunggakanAwal): { pesan: string; tahun?: string; atur?: boolean } | null => {
     // Nominal tanpa bulan tidak ikut terkirim — tanpa ini ia hilang diam-diam saat disimpan
     const tanpaBulan = denganLama ? tahunDitampilkan.find(t => adaUmum(t.nama)
-      && !t.bulan.some(b => b.keadaan === 'kosong' && isianLama[kunciBulan(b)]?.dipilih)) : undefined
+      && !t.bulan.some(b => b.keadaan === 'kosong' && isianLama[kunciBulan(b)]?.dipilih && !tanpaRutin.has(kunciBulan(b)))) : undefined
     if (tanpaBulan) {
       return { pesan: `Pilih bulan yang menunggak di ${tanpaBulan.nama}, atau kosongkan nominal per bulannya.`, tahun: tanpaBulan.nama }
     }
@@ -560,8 +693,8 @@ export function ModalTunggakanAwal({ tahunAjaran, daftarSiswa, onTutup, onTersim
       }
       // Bulan tersimpan yang tidak berubah ikut dihitung: bentroknya bisa dengan bulan itu
       const ganda = pesanCakupanGanda(t.bulan
-        .filter(b => isianLama[kunciBulan(b)]?.dipilih)
-        .map(b => ({ b, komponenIds: isiKiriman(b, isianLama[kunciBulan(b)]).komponen.map(x => x.komponen_id) })))
+        .filter(b => isianKirim[kunciBulan(b)]?.dipilih)
+        .map(b => ({ b, komponenIds: isiKiriman(b, isianKirim[kunciBulan(b)]).komponen.map(x => x.komponen_id) })))
       if (ganda) return { pesan: ganda, tahun: t.nama, atur: true }
     }
     return null
@@ -821,7 +954,7 @@ export function ModalTunggakanAwal({ tahunAjaran, daftarSiswa, onTutup, onTersim
                   <div style={sDaftarTahun}>
                     {tahunDitampilkan.map((t, urut) => {
                       const tampil   = t.bulan.filter(b => b.keadaan !== 'sistem')
-                      const terpilih = tampil.filter(b => isianLama[kunciBulan(b)]?.dipilih)
+                      const terpilih = tampil.filter(b => isianKirim[kunciBulan(b)]?.dipilih)
                       return (
                         <BagianTahun key={t.nama} nama={t.nama} garis={urut > 0}
                           jumlahBulan={terpilih.length}
@@ -840,6 +973,7 @@ export function ModalTunggakanAwal({ tahunAjaran, daftarSiswa, onTutup, onTersim
                             <IsiTahun t={t} tampil={tampil} isian={isianLama} umum={umum[t.nama] ?? {}} sendiri={sendiri}
                               ubahUmum={(nama, ketikan) => ubahUmum(t, nama, ketikan)}
                               pilih={(daftar, dipilih) => pilihBulanLama(t, daftar, dipilih)}
+                              tanpaRutin={tanpaRutin} bulanLain={bulanLain} ubahLain={ubahLain} pindahLain={pindahLain}
                               aturTerbuka={aturBuka.has(t.nama)} ubahAtur={buka => ubahAtur(t.nama, buka)}>
                               {/* Semua kartu tetap ada dan dilipat satu per satu, supaya memilih bulan
                                   selagi daftarnya terbuka tidak membuat modal melompat */}
@@ -1085,15 +1219,23 @@ function TombolPilihSemua({ daftar, isian, pilih, jarak = false }: {
   )
 }
 
-/** Nominal per bulan (diisi sekali), petak bulan, dan "Atur per bulan" untuk pengecualian */
-function IsiTahun({ t, tampil, isian, umum, sendiri, ubahUmum, pilih, aturTerbuka, ubahAtur, children }: {
+/** Nominal per bulan (diisi sekali), petak bulan, "Bukan bulanan", dan "Atur per bulan" untuk pengecualian */
+function IsiTahun({
+  t, tampil, isian, umum, sendiri, tanpaRutin, bulanLain, ubahUmum, ubahLain, pindahLain, pilih, aturTerbuka, ubahAtur, children,
+}: {
   t:           TahunAjaranLama
   /** Bulan yang bisa diisi atau sudah berisi tunggakan */
   tampil:      BulanTunggakanAwal[]
   isian:       Isian
   umum:        NominalUmum
   sendiri:     Set<string>
+  /** Bulan yang hanya berisi komponen "Bukan bulanan" */
+  tanpaRutin:  Set<string>
+  /** Bulan yang dipilih untuk isian "Bukan bulanan" yang masih kosong */
+  bulanLain:   Record<string, string>
   ubahUmum:    (nama: string, ketikan: string) => void
+  ubahLain:    (baris: BarisLain, b: BulanTunggakanAwal, ketikan: string) => void
+  pindahLain:  (baris: BarisLain, dari: BulanTunggakanAwal, kunciTujuan: string) => void
   pilih:       (daftar: BulanTunggakanAwal[], dipilih: boolean) => void
   aturTerbuka: boolean
   ubahAtur:    (buka: boolean) => void
@@ -1107,8 +1249,12 @@ function IsiTahun({ t, tampil, isian, umum, sendiri, ubahUmum, pilih, aturTerbuk
   const dipilih = tampil.filter(b => isian[kunciBulan(b)]?.dipilih)
   // Bulan tersimpan tidak mengikuti nominal per bulan, jadi tidak punya "khusus"
   const khusus  = (b: BulanTunggakanAwal): boolean => b.keadaan === 'kosong' && (sendiri.has(kunciBulan(b))
-    || b.komponen.some(k => !k.tetap && !adalahRutin(k) && nilai(isian[kunciBulan(b)]?.nominal[k.komponen_id]) > 0))
-  const adaNonRutin = tampil.some(b => b.komponen.some(k => !k.tetap && !adalahRutin(k)))
+    || adaLain(b, isian[kunciBulan(b)]?.nominal ?? {}))
+  // Petak bulan hanya menyangkut bagian bulanannya
+  const isianPetak: Isian = Object.fromEntries(Object.entries(isian)
+    .map(([kunci, isi]) => [kunci, tanpaRutin.has(kunci) ? { ...isi, dipilih: false } : isi]))
+  const barisLain   = susunBarisLain(tampil)
+    .flatMap(baris => { const b = bulanBaris(baris, isian, bulanLain[baris.cakupan]); return b ? [{ baris, b }] : [] })
   const terbuka     = aturTerbuka && dipilih.length > 0
 
   const tersimpan   = tampil.some(b => b.keadaan === 'manual')
@@ -1138,13 +1284,14 @@ function IsiTahun({ t, tampil, isian, umum, sendiri, ubahUmum, pilih, aturTerbuk
 
       <div style={sBarisJudul}>
         <span>Bulan yang menunggak</span>
-        <TombolPilihSemua daftar={tampil} isian={isian} pilih={pilih} />
+        <TombolPilihSemua daftar={tampil} isian={isianPetak} pilih={pilih} />
       </div>
       <div role="group" aria-label={`Bulan yang menunggak ${t.nama}`}
         style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(76px, 1fr))', gap: 6 }}>
         {tampil.map(b => (
-          <PetakBulan key={kunciBulan(b)} b={b} isi={isian[kunciBulan(b)]} khusus={khusus(b)}
-            klik={() => pilih([b], !isian[kunciBulan(b)]?.dipilih)} />
+          <PetakBulan key={kunciBulan(b)} b={b} isi={isianPetak[kunciBulan(b)]} khusus={khusus(b)}
+            hanyaLain={tanpaRutin.has(kunciBulan(b)) && adaLain(b, isian[kunciBulan(b)]?.nominal ?? {})}
+            klik={() => pilih([b], !isianPetak[kunciBulan(b)]?.dipilih)} />
         ))}
       </div>
       {keterangan.length > 0 && (
@@ -1161,10 +1308,24 @@ function IsiTahun({ t, tampil, isian, umum, sendiri, ubahUmum, pilih, aturTerbuk
         </div>
       )}
 
+      {barisLain.length > 0 && (
+        <div role="group" aria-label={`Bukan bulanan ${t.nama}`} style={{ marginTop: '1rem', borderTop: '1px solid #E9ECF1', paddingTop: '0.8rem' }}>
+          <div style={{ ...sBarisJudul, marginBottom: 2 }}>
+            <span>Bukan bulanan <span style={{ color: TEKS_REDUP }}>(sisa yang masih terutang)</span></span>
+          </div>
+          <div style={{ fontSize: '0.72rem', color: TEKS_REDUP, lineHeight: 1.45, marginBottom: '0.35rem' }}>
+            Diisi sekali dan dicatat di bulan yang dipilih. Tagihan bulanan di bulan itu tidak ikut tertagih.
+          </div>
+          {barisLain.map(({ baris, b }) => (
+            <BarisBukanBulanan key={baris.cakupan} tahun={t.nama} baris={baris} b={b} isian={isian}
+              ubah={ketikan => ubahLain(baris, b, ketikan)} pindah={kunci => pindahLain(baris, b, kunci)} />
+          ))}
+        </div>
+      )}
+
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.25rem 0.75rem', marginTop: '0.8rem', fontSize: '0.74rem', color: '#64748B' }}>
         <span style={{ flex: '1 1 200px' }}>
-          {dipilih.length === 0 ? 'Pilih bulannya dulu untuk mengatur nominal yang berbeda'
-            : adaNonRutin ? 'Ada nominal yang berbeda, sekali bayar, atau per semester?' : 'Ada bulan yang nominalnya berbeda?'}
+          {dipilih.length === 0 ? 'Pilih bulannya dulu untuk mengatur nominal yang berbeda' : 'Ada bulan yang nominalnya berbeda?'}
         </span>
         <button type="button" onClick={() => ubahAtur(!terbuka)} disabled={dipilih.length === 0} aria-expanded={terbuka}
           style={{ ...sBtnTautan, display: 'inline-flex', alignItems: 'center', gap: 3, opacity: dipilih.length === 0 ? 0.45 : 1, cursor: dipilih.length === 0 ? 'not-allowed' : 'pointer' }}>
@@ -1185,16 +1346,63 @@ function IsiTahun({ t, tampil, isian, umum, sendiri, ubahUmum, pilih, aturTerbuk
   )
 }
 
+/** Nama komponen, nominalnya, dan bulan tempat nominal itu dicatat */
+function BarisBukanBulanan({ tahun, baris, b, isian, ubah, pindah }: {
+  tahun:  string
+  baris:  BarisLain
+  b:      BulanTunggakanAwal
+  isian:  Isian
+  ubah:   (ketikan: string) => void
+  pindah: (kunciTujuan: string) => void
+}) {
+  const id      = komponenCakupan(b, baris.cakupan)?.komponen_id ?? ''
+  const isi     = isian[kunciBulan(b)]
+  const nominal = isi?.dipilih ? nilai(isi.nominal[id]) : 0
+  const mati    = !bisaDiubah(b)
+  const pendek  = (x: BulanTunggakanAwal) => { const [bulan, thn] = labelBulan(x).split(' '); return `${bulan.slice(0, 3)} ${thn}` }
+  // Dua semester komponen yang sama dibedakan dari rentang bulannya
+  const rentang = `${pendek(baris.bulan[0])} – ${pendek(baris.bulan[baris.bulan.length - 1])}`
+  const sebutan = baris.jenis === 'per_semester' ? `${baris.nama} semester ${rentang}` : `${baris.nama} ${tahun}`
+  const tujuan  = baris.bulan.filter(x => x === b || (bisaDiubah(x) && (x.keadaan === 'kosong' || isian[kunciBulan(x)]?.dipilih)))
+
+  return (
+    <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '0.3rem 0.6rem', padding: '0.4rem 0' }}>
+      <span style={{ flex: '1 1 170px', minWidth: 0 }}>
+        <span style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: '0.8rem', fontWeight: 600, color: NAVY }}>
+          <Titik warna={baris.warna ?? WARNA_KOMPONEN} /> {baris.nama}
+        </span>
+        <span style={{ display: 'block', fontSize: '0.68rem', color: TEKS_REDUP, marginTop: 1, paddingLeft: 12 }}>
+          {mati && b.terkunci ? b.terkunci : baris.jenis === 'per_semester' ? `Semester ${rentang}` : 'Sekali setahun'}
+        </span>
+      </span>
+      <span style={{ display: 'flex', gap: 6 }}>
+        <label style={{ ...sIsianLain, width: 132, gap: 4, background: mati ? '#F1F5F9' : '#fff' }}>
+          <span style={{ color: '#64748B' }}>Rp</span>
+          <input type="text" inputMode="numeric" placeholder="0" disabled={mati} aria-label={`Nominal ${sebutan}`}
+            value={nominal > 0 ? nominal.toLocaleString('id-ID') : ''} onChange={e => ubah(e.target.value)}
+            style={{ width: '100%', minWidth: 0, border: 'none', outline: 'none', background: 'transparent', padding: 0, fontSize: 'inherit', color: NAVY, fontFamily: 'inherit', letterSpacing: 'inherit', fontVariantNumeric: 'tabular-nums' }} />
+        </label>
+        <select value={kunciBulan(b)} disabled={mati} onChange={e => pindah(e.target.value)} aria-label={`Bulan ${sebutan}`}
+          style={{ ...sIsianLain, width: 100, color: NAVY, fontFamily: 'inherit', letterSpacing: 'inherit', background: mati ? '#F1F5F9' : '#fff', cursor: mati ? 'not-allowed' : 'pointer' }}>
+          {tujuan.map(x => <option key={kunciBulan(x)} value={kunciBulan(x)}>{pendek(x)}</option>)}
+        </select>
+      </span>
+    </div>
+  )
+}
+
 const Titik = ({ warna }: { warna: string }) => (
   <span style={{ width: 6, height: 6, borderRadius: '50%', background: warna, flexShrink: 0 }} />
 )
 
 /** Satu petak bulan: dipilih dengan klik, menampilkan totalnya supaya perbedaannya langsung terlihat */
-function PetakBulan({ b, isi, khusus, klik }: {
-  b:      BulanTunggakanAwal
-  isi:    IsianBulan | undefined
-  khusus: boolean
-  klik:   () => void
+function PetakBulan({ b, isi, khusus, hanyaLain, klik }: {
+  b:         BulanTunggakanAwal
+  isi:       IsianBulan | undefined
+  khusus:    boolean
+  /** Tidak dipilih, tetapi berisi komponen "Bukan bulanan" — totalnya tetap ditampilkan */
+  hanyaLain: boolean
+  klik:      () => void
 }) {
   const dipilih   = !!isi?.dipilih
   const terkunci  = !!b.terkunci
@@ -1206,7 +1414,7 @@ function PetakBulan({ b, isi, khusus, klik }: {
   const warna  = dihapus ? '#B91C1C' : nyala ? NAVY : '#64748B'
   return (
     <button type="button" onClick={klik} disabled={!bisaDipilih(b)} aria-pressed={dipilih} aria-label={labelBulan(b)}
-      title={[labelBulan(b), dipilih ? formatRp(total) : null, b.terkunci, dihapus ? 'Akan dihapus saat disimpan' : tersimpan ? 'Tersimpan' : null, khusus && dipilih ? 'Nominal khusus' : null].filter(Boolean).join(' · ')}
+      title={[labelBulan(b), dipilih ? formatRp(total) : null, b.terkunci, dihapus ? 'Akan dihapus saat disimpan' : tersimpan ? 'Tersimpan' : null, hanyaLain ? `Bukan bulanan ${formatRp(total)}` : khusus && dipilih ? 'Nominal khusus' : null].filter(Boolean).join(' · ')}
       style={{
         position: 'relative', height: 50, padding: '0 4px', borderRadius: 8, fontFamily: 'inherit', letterSpacing: 'inherit',
         display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 2,
@@ -1220,11 +1428,11 @@ function PetakBulan({ b, isi, khusus, klik }: {
         {bulan.slice(0, 3)} {tahun}
       </span>
       <span style={{ fontSize: '0.64rem', whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums', color: nyala && total === 0 ? '#B45309' : warna }}>
-        {dihapus ? 'Dihapus' : !dipilih ? '—' : total === 0 ? 'Belum diisi' : total.toLocaleString('id-ID')}
+        {dihapus ? 'Dihapus' : !dipilih && !hanyaLain ? '—' : total === 0 ? 'Belum diisi' : total.toLocaleString('id-ID')}
       </span>
-      {((khusus && dipilih) || tersimpan) && (
+      {((khusus && (dipilih || hanyaLain)) || tersimpan) && (
         <span aria-hidden style={{ position: 'absolute', top: -5, right: -4, display: 'flex', padding: 2, borderRadius: 8, background: '#fff' }}>
-          {khusus && dipilih && <Titik warna={WARNA_KHUSUS} />}
+          {khusus && (dipilih || hanyaLain) && <Titik warna={WARNA_KHUSUS} />}
           {tersimpan && <Titik warna={WARNA_TERSIMPAN} />}
         </span>
       )}
@@ -1393,6 +1601,11 @@ const sBackdrop: React.CSSProperties = {
   WebkitBackdropFilter: 'blur(4px)',
   display: 'flex', alignItems: 'center', justifyContent: 'center',
   padding: '1rem',
+}
+
+const sIsianLain: React.CSSProperties = {
+  display: 'flex', alignItems: 'center', height: 34, padding: '0 0.5rem', boxSizing: 'border-box',
+  border: '1.5px solid #D5DAE2', borderRadius: 7, fontSize: '0.78rem',
 }
 
 // Mockup Figma memakai DM Sans dengan jarak huruf rapat

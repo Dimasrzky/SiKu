@@ -6,6 +6,8 @@ import { LayoutList, Puzzle, Pencil, Trash2, X, Plus, Search, Users, AlertTriang
 import Image from 'next/image'
 import { supabase } from '@/lib/supabase'
 import { polaIlike } from '@/lib/polaCari'
+import { bukanBulanan } from '@/lib/hitungUlangTagihan'
+import { PeringatanKomponenPaket } from '@/components/PeringatanKomponenPaket'
 import { SkeletonKomponenIndividu } from '@/components/skeleton/SkeletonTagihan'
 
 // ── Types ─────────────────────────────────────────────────────────────────────
@@ -14,9 +16,11 @@ interface KelasItem   { id: string; nama: string; jenjang: string }
 interface SiswaResult { id: string; nama: string; kelas_id: string; kelas_nama: string; kelas_jenjang: string; kelas_warna: string | null }
 
 // Komponen yang ada di paket kelas siswa tidak ditambahkan: nominal individunya MENGGANTI
-// nominal paket untuk siswa itu (lib/hitungUlangTagihan gabungKomponenSiswa, 20 Okt 2026)
+// nominal paket untuk siswa itu (lib/hitungUlangTagihan gabungKomponenSiswa, 20 Okt 2026).
+// Yang sekali bayar / per semester dan belum pernah ditagih langsung masuk tagihan bulan
+// ini, walau tagihannya sudah lunas (1 Des 2026).
 interface KomponenItem {
-  id: string; nama: string; warna: string; nominal_default: number | null
+  id: string; nama: string; jenis: string; warna: string; nominal_default: number | null
   /** Ada di paket kelas mana pun pada tahun ajaran aktif */
   di_paket: boolean
 }
@@ -120,7 +124,7 @@ export default function IndividuPage() {
         .eq('sekolah_id', sid).eq('tahun_ajaran', tahunAjaran).limit(100),
       supabase
         .from('komponen_tagihan')
-        .select('id, nama, kelas_warna, nominal_default, tahun_ajaran')
+        .select('id, nama, jenis, kelas_warna, nominal_default, tahun_ajaran')
         .eq('sekolah_id', sid).order('nama').limit(200),
     ])
 
@@ -133,9 +137,9 @@ export default function IndividuPage() {
     const diPaket = new Set([...paketKelas.values()].flatMap(m => [...m.keys()]))
     setNominalPaketKelas(paketKelas)
 
-    type KompRaw = { id: string; nama: string; kelas_warna: string | null; nominal_default: number | null; tahun_ajaran: string | null }
+    type KompRaw = { id: string; nama: string; jenis: string; kelas_warna: string | null; nominal_default: number | null; tahun_ajaran: string | null }
     const semuaKomponen = ((allKomps ?? []) as KompRaw[]).map(k => ({
-      item: { id: k.id, nama: k.nama, warna: k.kelas_warna ?? '#1A2C4E', nominal_default: k.nominal_default, di_paket: diPaket.has(k.id) } as KomponenItem,
+      item: { id: k.id, nama: k.nama, jenis: k.jenis, warna: k.kelas_warna ?? '#1A2C4E', nominal_default: k.nominal_default, di_paket: diPaket.has(k.id) } as KomponenItem,
       tahun_ajaran: k.tahun_ajaran,
     }))
     const pilihan = semuaKomponen
@@ -244,6 +248,10 @@ export default function IndividuPage() {
   const nominalPaketAcuan = (kelasId: string): number | null =>
     (kompAcuanId ? nominalPaketKelas.get(kelasId)?.get(kompAcuanId) : undefined) ?? null
   const komponenPaketTerpilih = komponenList.filter(k => fKomponen.has(k.id) && k.di_paket)
+  /** Kelas yang paketnya memuat salah satu komponen terpilih yang bukan bulanan */
+  const kelasKenaPaket = kelasList
+    .filter(kl => komponenPaketTerpilih.some(k => bukanBulanan(k.jenis) && nominalPaketKelas.get(kl.id)?.has(k.id)))
+    .map(kl => kl.nama)
 
   const openForm = () => {
     setEditKomponenId(null)
@@ -467,6 +475,9 @@ export default function IndividuPage() {
                   </div>
                 )}
               </div>}
+              {/* Tampil juga saat mengubah daftar siswa komponen yang sudah di-assign */}
+              <PeringatanKomponenPaket komponen={komponenPaketTerpilih} asal={{ jenis: 'individu', kelas: kelasKenaPaket }}
+                style={{ marginBottom: '1.25rem' }} />
               <div style={sDivider} />
 
               {/* Filter jenjang + search */}

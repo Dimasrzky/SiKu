@@ -116,6 +116,20 @@ export function rincianKomponen<I extends ItemRincian>(
   return { perKomponen: utuh, komponen }
 }
 
+/**
+ * Id baris rincian yang sudah dibayar penuh. Hitung ulang tidak boleh mengubahnya lagi
+ * (lib/hitungUlangTagihan): harga yang turun sesudah dibayar menjadi lebih bayar, dan yang
+ * naik menagih lagi komponen yang sudah lunas. Komponen Rp 0 tidak termasuk.
+ */
+export function komponenTerbayarPenuh(
+  items:      ItemRincian[],
+  pembayaran: { jumlah: number; alokasi: unknown }[],
+): Set<string> {
+  return new Set(rincianKomponen(0, items, pembayaran).komponen
+    .filter(k => k.bersih > 0 && k.terbayar >= k.bersih)
+    .map(k => k.item.id))
+}
+
 // ── Yang bisa dipilih wali ───────────────────────────────────────────────────
 
 /** Satu hal yang bisa dicentang: satu komponen, atau satu tagihan yang dibayar utuh */

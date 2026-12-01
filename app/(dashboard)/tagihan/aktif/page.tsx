@@ -8,11 +8,13 @@ import { supabase } from '@/lib/supabase'
 import { polaIlike } from '@/lib/polaCari'
 import { ambilPerPotong, ambilSemua } from '@/lib/ambilSemua'
 import { runGenerate } from '@/lib/generateTagihan'
-import { bolehDihitungUlang, hitungUlangTagihan, type PotonganBeasiswa } from '@/lib/hitungUlangTagihan'
+import { bolehDihitungUlang, hitungUlangTagihan, susulanTagihanLunas, type PotonganBeasiswa } from '@/lib/hitungUlangTagihan'
 import { muatRingkasanPeriode, RINGKASAN_PERIODE_KOSONG, type BulanTahun, type RingkasanPeriode } from '@/lib/ringkasanPeriode'
 import { pesanPenahanTerbit, statusPenerbitan, type PesanPenahan } from '@/lib/statusPenerbitan'
 import { masihBersisa, muatTertagih, rincianSisa, sisaTagihan, tagihanTautan, tagihanTertagih, tunggakanSebelum, type TagihanBayar, type TagihanSisa } from '@/lib/tagihanTertagih'
-import { bagiKeTagihan, bagiPerUnit, kunciUnit, labelUnit, rincianKomponen, tagihanBukti, unitBayar } from '@/lib/rincianKomponen'
+import {
+  bagiKeTagihan, bagiPerUnit, komponenTerbayarPenuh, kunciUnit, labelUnit, rincianKomponen, tagihanBukti, unitBayar,
+} from '@/lib/rincianKomponen'
 import { buildPesanTagihanText, buildPesanTunggakanText, buildWaMeLink } from '@/lib/templates/waTagihan'
 import { STATUS_TAGIHAN, URUTAN_STATUS, statusEfektif, lewatJatuhTempo, batasJatuhTempo, formatJatuhTempo } from '@/lib/statusTagihan'
 import {
@@ -96,7 +98,8 @@ interface SiswaTagihanRow {
 
 type KelasNestedRaw    = { id: string; nama: string; jenjang: string; warna: string }
 type SiswaNestedRaw    = { id: string; nama: string; nis: string | null; no_wa: string | null; nama_wali: string | null; status: string | null; kelas_terakhir: string | null; kelas: KelasNestedRaw | null }
-type TagihanItemRaw    = { id: string; komponen_id: string | null; nominal: number; potongan: number }
+type TagihanItemRaw    = { id: string; komponen_id: string | null; nama_komponen: string; nominal: number; potongan: number }
+type BayarTagihanRaw   = { id: string; tagihan_id: string; jumlah: number; alokasi: unknown }
 type TagihanRawRow     = { id: string; total_nominal: number; status: string; jatuh_tempo: string | null; payment_token: string | null; tagihan_item: TagihanItemRaw[]; siswa: SiswaNestedRaw | null }
 type RiwayatRow        = { siswa_id: string; bulan: number; tahun: number; tagihan_item: { komponen_id: string | null }[] }
 type TunggakanRaw      = { id: string; siswa_id: string; status: string; bulan: number; tahun: number; jatuh_tempo: string | null; total_nominal: number; payment_token: string | null; siswa: { status: string | null } | null }
@@ -300,7 +303,7 @@ function TagihanAktifContent() {
         .from('tagihan')
         // kelas_terakhir: alias kolom teks `siswa.kelas` — snapshot kelas terakhir alumni.
         // Perlu di-alias karena `kelas` sudah dipakai sebagai alias relasi kelas_id.
-        .select('id, total_nominal, status, jatuh_tempo, payment_token, tagihan_item(id, komponen_id, nominal, potongan), siswa:siswa_id(id, nama, nis, no_wa, nama_wali, status, kelas_terakhir:kelas, kelas:kelas_id(id, nama, jenjang, warna))')
+        .select('id, total_nominal, status, jatuh_tempo, payment_token, tagihan_item(id, komponen_id, nama_komponen, nominal, potongan), siswa:siswa_id(id, nama, nis, no_wa, nama_wali, status, kelas_terakhir:kelas, kelas:kelas_id(id, nama, jenjang, warna))')
         .eq('sekolah_id', sid)
         .eq('bulan', bulan)
         .eq('tahun', tahun)
@@ -352,9 +355,10 @@ function TagihanAktifContent() {
     // ── Total yang seharusnya ─────────────────────────────────────────────────
     // Aturannya di lib/hitungUlangTagihan, sama dengan /api/recalculate-tagihan: hanya
     // tagihan bulan berjalan yang belum lunas yang dihitung ulang. Tagihan lunas tampil
-    // apa adanya.
+    // apa adanya; kalau siswanya punya komponen individu yang belum pernah ditagih, server
+    // yang diminta membukanya lagi (susulanTagihanLunas).
     const sasaran  = rows.filter(r => bolehDihitungUlang({ bulan, tahun, status: r.status }, bulan, tahun))
-    const siswaIds = sasaran.map(r => r.siswa?.id).filter(Boolean) as string[]
+    const siswaIds = rows.map(r => r.siswa?.id).filter(Boolean) as string[]
     const today    = new Date().toISOString().split('T')[0]
 
     // Daftar siswa dipecah per potongan: ratusan id dalam satu URL ditolak server
@@ -380,11 +384,11 @@ function TagihanAktifContent() {
         .eq('sekolah_id', sid)
         .eq('tahun_ajaran', ta?.nama ?? '')
         .limit(100),
-      // Tagihan yang sudah punya pembayaran / bukti menunggu tidak dirapikan rinciannya —
-      // syarat yang sama dengan /api/recalculate-tagihan
-      ambilPerPotong<{ tagihan_id: string }>(sasaran.map(r => r.id), (ids, dari, sampai) => supabase
+      // Tagihan yang sudah punya pembayaran / bukti menunggu tidak dirapikan rinciannya, dan
+      // komponen yang sudah dibayar penuh tidak diubah — sama dengan /api/recalculate-tagihan
+      ambilPerPotong<BayarTagihanRaw>(rows.map(r => r.id), (ids, dari, sampai) => supabase
         .from('pembayaran')
-        .select('id, tagihan_id')
+        .select('id, tagihan_id, jumlah, alokasi')
         .in('tagihan_id', ids)
         .order('id')
         .range(dari, sampai)),
@@ -400,6 +404,8 @@ function TagihanAktifContent() {
       ...bayarRes.data.map(p => p.tagihan_id),
       ...buktiRes.data.flatMap(tagihanBukti),
     ])
+    const bayarTagihan = new Map<string, BayarTagihanRaw[]>()
+    for (const p of bayarRes.data) bayarTagihan.set(p.tagihan_id, [...(bayarTagihan.get(p.tagihan_id) ?? []), p])
 
     const kelasPaketMap = new Map<string, { komponen_id: string; nominal: number }[]>()
     for (const p of (paketRes.data ?? []) as unknown as PaketNominalRaw[]) {
@@ -433,11 +439,26 @@ function TagihanAktifContent() {
     const totalSeharusnya = new Map<string, number>()
     const belumSesuai: string[] = []
     if (dataLengkap) {
+      for (const r of rows.filter(x => x.status === 'lunas')) {
+        const siswaId = r.siswa?.id ?? ''
+        const susulan = susulanTagihanLunas({
+          siswaId, bulan, tahun, totalTersimpan: r.total_nominal,
+          rincian:    r.tagihan_item ?? [],
+          pembayaran: bayarTagihan.get(r.id) ?? [],
+          individu:   siswaIndividuMap.get(siswaId) ?? [],
+          beasiswa:   siswaBeasiswaMap.get(siswaId) ?? [],
+          ta, riwayat,
+        })
+        if (susulan) belumSesuai.push(`${r.id}:${susulan.total}:lunas`)
+      }
       for (const r of sasaran) {
         const siswaId = r.siswa?.id ?? ''
+        const items   = r.tagihan_item ?? []
+        const penuh   = komponenTerbayarPenuh(items, bayarTagihan.get(r.id) ?? [])
         const hasil = hitungUlangTagihan({
           siswaId, bulan, tahun, totalTersimpan: r.total_nominal,
-          rincian:  r.tagihan_item ?? [],
+          rincian:  items,
+          terbayar: new Set(items.flatMap((it, i) => penuh.has(it.id) ? [i] : [])),
           individu: siswaIndividuMap.get(siswaId) ?? [],
           paket:    kelasPaketMap.get(r.siswa?.kelas?.id ?? '') ?? [],
           beasiswa: siswaBeasiswaMap.get(siswaId) ?? [],

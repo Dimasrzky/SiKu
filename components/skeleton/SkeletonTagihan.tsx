@@ -436,6 +436,7 @@ export const SkeletonBeasiswa = () => (
             <BlokTeks lebar={230} ukuran="0.78rem" />
           </div>
         </div>
+        <Blok lebar={270} tinggi={38} sudut={8} style={{ marginLeft: 'auto' }} />
       </div>
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0.85rem 1.5rem' }}>
         <Blok lebar={120} tinggi={38} sudut={8} />

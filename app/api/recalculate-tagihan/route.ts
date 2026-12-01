@@ -2,13 +2,15 @@ import { NextRequest, NextResponse } from 'next/server'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { ambilPerPotong, ambilSemua } from '@/lib/ambilSemua'
 import { runGenerate } from '@/lib/generateTagihan'
-import { bolehDihitungUlang, hitungUlangTagihan, selaraskanRincianLama, type PotonganBeasiswa } from '@/lib/hitungUlangTagihan'
+import {
+  bolehDihitungUlang, hitungUlangTagihan, selaraskanRincianLama, susulanTagihanLunas, type PotonganBeasiswa,
+} from '@/lib/hitungUlangTagihan'
 import {
   komponenDitagihkan, bangunRiwayatTagih, periodeIndex, periodeDariISO, kunciRiwayat,
   TA_PERIODE_SELECT, type PeriodeTahunAjaran,
 } from '@/lib/komponenTagihan'
 import { bulanTahunWIB } from '@/lib/pengingat/waktu'
-import { tagihanBukti } from '@/lib/rincianKomponen'
+import { komponenTerbayarPenuh, tagihanBukti } from '@/lib/rincianKomponen'
 import { createServiceClient } from '@/lib/supabase-service'
 
 // Menerbitkan tagihan, membaca seluruh tagihan sekolah, lalu menulis koreksinya — bisa
@@ -24,8 +26,9 @@ type PaketTotalRaw = {
 // komponen yang dihapus belakangan tetap terbaca di kuitansi lama
 type KompPaket = { komponen_id: string; nominal: number; nama: string; jenis: string }
 type TagihanItemInsert = { tagihan_id: string; komponen_id: string; nama_komponen: string; nominal: number; potongan?: number }
-type TagihanItemRaw = { id: string; komponen_id: string | null; nominal: number; potongan: number }
+type TagihanItemRaw = { id: string; komponen_id: string | null; nama_komponen: string; nominal: number; potongan: number }
 type TagihanItemTersimpan = TagihanItemRaw & { tagihan_id: string }
+type PembayaranRaw = { id: string; tagihan_id: string; jumlah: number; alokasi: unknown }
 type TagihanRaw = {
   id:            string
   total_nominal: number
@@ -81,7 +84,7 @@ async function rincianSesudahSusulan(
     [...new Set(susulan.map(i => i.tagihan_id))],
     (ids, dari, sampai) => db
       .from('tagihan_item')
-      .select('id, tagihan_id, komponen_id, nominal, potongan')
+      .select('id, tagihan_id, komponen_id, nama_komponen, nominal, potongan')
       .in('tagihan_id', ids)
       .order('id').range(dari, sampai),
   )
@@ -98,7 +101,7 @@ async function rincianSesudahSusulan(
       if (sudahAda.has(k)) { kembar.push(it.id); continue }
       sudahAda.add(k)
     }
-    rincian.set(it.tagihan_id, [...(rincian.get(it.tagihan_id) ?? []), { id: it.id, komponen_id: it.komponen_id, nominal: it.nominal, potongan: it.potongan }])
+    rincian.set(it.tagihan_id, [...(rincian.get(it.tagihan_id) ?? []), { id: it.id, komponen_id: it.komponen_id, nama_komponen: it.nama_komponen, nominal: it.nominal, potongan: it.potongan }])
   }
 
   for (let i = 0; i < kembar.length; i += UKURAN_HAPUS) {
@@ -146,7 +149,7 @@ async function recalculateAll(db: SupabaseClient, sid: string): Promise<number> 
     // Bertahap sampai habis: satu permintaan terpotong diam-diam di batas baris PostgREST
     ambilSemua<TagihanRaw>((dari, sampai) => db
       .from('tagihan')
-      .select('id, total_nominal, status, bulan, tahun, tagihan_item(id, komponen_id, nominal, potongan), siswa:siswa_id(id, kelas:kelas_id(id))')
+      .select('id, total_nominal, status, bulan, tahun, tagihan_item(id, komponen_id, nama_komponen, nominal, potongan), siswa:siswa_id(id, kelas:kelas_id(id))')
       .eq('sekolah_id', sid)
       .order('id').range(dari, sampai)),
     db
@@ -228,14 +231,14 @@ async function recalculateAll(db: SupabaseClient, sid: string): Promise<number> 
 
   if (backfillItems.length > 0) {
     const { data: tertulis, error } = await db
-      .from('tagihan_item').insert(backfillItems).select('id, tagihan_id, komponen_id, nominal, potongan')
+      .from('tagihan_item').insert(backfillItems).select('id, tagihan_id, komponen_id, nama_komponen, nominal, potongan')
     if (error) throw galat('Gagal memulihkan rincian tagihan.', error)
     // Snapshot in-memory ikut diisi supaya rekalkulasi di bawah memakai hasil backfill,
     // bukan nol — tanpa ini perbaikannya butuh dua kali panggil. Id-nya dibutuhkan untuk
     // menulis potongan per komponen.
     const perTagihan = new Map<string, TagihanItemRaw[]>()
     for (const it of (tertulis ?? []) as TagihanItemTersimpan[]) {
-      perTagihan.set(it.tagihan_id, [...(perTagihan.get(it.tagihan_id) ?? []), { id: it.id, komponen_id: it.komponen_id, nominal: it.nominal, potongan: it.potongan }])
+      perTagihan.set(it.tagihan_id, [...(perTagihan.get(it.tagihan_id) ?? []), { id: it.id, komponen_id: it.komponen_id, nama_komponen: it.nama_komponen, nominal: it.nominal, potongan: it.potongan }])
     }
     for (const r of perluBackfill) {
       const baru = perTagihan.get(r.id)
@@ -245,8 +248,10 @@ async function recalculateAll(db: SupabaseClient, sid: string): Promise<number> 
 
   // ── Hitung ulang: hanya tagihan bulan berjalan yang belum lunas ─────────────
   // Aturannya di lib/hitungUlangTagihan, sama dengan yang ditampilkan halaman Tagihan
-  // Aktif. Tagihan lunas dan tagihan bulan-bulan lalu tidak disentuh sama sekali.
+  // Aktif. Tagihan bulan-bulan lalu tidak disentuh, dan tagihan lunas hanya dibuka lagi
+  // untuk komponen individu yang belum pernah ditagih (langkah 0).
   const sasaran  = rows.filter(r => bolehDihitungUlang(r, bulan, tahun))
+  const lunasIni = rows.filter(r => r.bulan === bulan && r.tahun === tahun && r.status === 'lunas')
 
   // Tagihan bulan lalu yang rinciannya tidak menjumlah ke totalnya (hitung ulang versi
   // lama, sebelum 2 Okt 2026) — hanya yang belum dibayar sama sekali. Totalnya tidak
@@ -258,7 +263,7 @@ async function recalculateAll(db: SupabaseClient, sid: string): Promise<number> 
     && (r.tagihan_item ?? []).length > 0
     && (r.tagihan_item ?? []).reduce((s, i) => s + i.nominal - i.potongan, 0) !== r.total_nominal)
 
-  const siswaIds = [...new Set([...sasaran, ...lama].map(r => r.siswa?.id).filter(Boolean) as string[])]
+  const siswaIds = [...new Set([...sasaran, ...lunasIni, ...lama].map(r => r.siswa?.id).filter(Boolean) as string[])]
   if (siswaIds.length === 0) return 0
 
   // Tanpa saringan tanggal: bulan berjalan memakai beasiswa yang berlaku hari ini, tagihan
@@ -282,9 +287,9 @@ async function recalculateAll(db: SupabaseClient, sid: string): Promise<number> 
   // Tagihan yang sudah punya pembayaran, atau bukti transfer yang menunggu verifikasi,
   // tidak boleh kehilangan baris rincian: pembayaran per komponen menunjuk ke baris itu
   const [bayarRes, buktiRes] = await Promise.all([
-    ambilPerPotong<{ tagihan_id: string }>([...sasaran, ...lama].map(r => r.id), (ids, dari, sampai) => db
+    ambilPerPotong<PembayaranRaw>([...sasaran, ...lunasIni, ...lama].map(r => r.id), (ids, dari, sampai) => db
       .from('pembayaran')
-      .select('id, tagihan_id')
+      .select('id, tagihan_id, jumlah, alokasi')
       .in('tagihan_id', ids)
       .order('id').range(dari, sampai)),
     ambilSemua<{ tagihan_id: string; pilihan: unknown }>((dari, sampai) => db
@@ -299,6 +304,8 @@ async function recalculateAll(db: SupabaseClient, sid: string): Promise<number> 
     ...bayarRes.data.map(p => p.tagihan_id),
     ...buktiRes.data.flatMap(tagihanBukti),
   ])
+  const pembayaranTagihan = new Map<string, PembayaranRaw[]>()
+  for (const p of bayarRes.data) pembayaranTagihan.set(p.tagihan_id, [...(pembayaranTagihan.get(p.tagihan_id) ?? []), p])
 
   // siswa_id → beasiswa list, beserta batas berlakunya ('YYYY-MM-DD', null = tanpa batas)
   type BeasiswaBerlaku = PotonganBeasiswa & { berlaku_sampai: string | null }
@@ -330,15 +337,51 @@ async function recalculateAll(db: SupabaseClient, sid: string): Promise<number> 
 
   const hitung = (r: TagihanRaw) => {
     const siswaId = r.siswa?.id ?? ''
+    const items   = r.tagihan_item ?? []
+    const penuh   = komponenTerbayarPenuh(items, pembayaranTagihan.get(r.id) ?? [])
     return hitungUlangTagihan({
       siswaId, bulan: r.bulan, tahun: r.tahun, totalTersimpan: r.total_nominal,
-      rincian:  r.tagihan_item ?? [],
+      rincian:  items,
+      terbayar: new Set(items.flatMap((it, i) => penuh.has(it.id) ? [i] : [])),
       individu: siswaIndividuMap.get(siswaId) ?? [],
       paket:    kelasKompList.get(r.siswa?.kelas?.id ?? '') ?? [],
       beasiswa: beasiswaPada(siswaId, today),
       ta, riwayat,
       rapikan:  r.status === 'belum_bayar' && !adaPembayaran.has(r.id),
     })
+  }
+
+  const tagihanBerubah = new Set<string>()
+
+  // Langkah 0 — tagihan lunas yang siswanya punya komponen individu sekali bayar / per
+  // semester yang belum pernah ditagih dibuka lagi (susulanTagihanLunas): rincian pembayaran
+  // lama dikunci, lalu totalnya dinaikkan — statusnya dihitung ulang oleh database. Sesudah
+  // itu ia diproses seperti tagihan belum lunas, dan langkah 1 yang mencatat komponennya.
+  for (const r of lunasIni) {
+    const siswaId = r.siswa?.id ?? ''
+    const susulanLunas = susulanTagihanLunas({
+      siswaId, bulan: r.bulan, tahun: r.tahun, totalTersimpan: r.total_nominal,
+      rincian:    r.tagihan_item ?? [],
+      pembayaran: pembayaranTagihan.get(r.id) ?? [],
+      individu:   siswaIndividuMap.get(siswaId) ?? [],
+      beasiswa:   beasiswaPada(siswaId, today),
+      ta, riwayat,
+    })
+    if (!susulanLunas) continue
+    const { total, kunci } = susulanLunas
+    if (kunci) {
+      const { error } = await db.from('pembayaran').update({ alokasi: kunci.alokasi })
+        .eq('id', kunci.pembayaran_id).eq('sekolah_id', sid)
+      if (error) throw galat('Gagal mencatat rincian pembayaran.', error)
+      const p = bayarRes.data.find(x => x.id === kunci.pembayaran_id)
+      if (p) p.alokasi = kunci.alokasi
+    }
+    const { error } = await db.from('tagihan').update({ total_nominal: total }).eq('id', r.id).eq('sekolah_id', sid)
+    if (error) throw galat('Gagal membuka tagihan untuk komponen individu.', error)
+    r.total_nominal = total
+    r.status        = 'cicilan'
+    sasaran.push(r)
+    tagihanBerubah.add(r.id)
   }
 
   // Langkah 1 — komponen individu yang ditambahkan setelah tagihan terbit dicatat ke
@@ -358,8 +401,7 @@ async function recalculateAll(db: SupabaseClient, sid: string): Promise<number> 
     }
   }
 
-  const hasilHitung    = new Map(sasaran.map(r => [r.id, hitung(r)]))
-  const tagihanBerubah = new Set<string>()
+  const hasilHitung = new Map(sasaran.map(r => [r.id, hitung(r)]))
 
   // Langkah 2 — rincian per komponen dari hitungan yang sama, sebelum totalnya: nominal
   // (pengganti dari komponen individu, atau nominal paket hari ini) dan potongan beasiswa.

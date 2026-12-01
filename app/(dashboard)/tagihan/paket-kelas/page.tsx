@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation'
 import Image from 'next/image'
 import { Trash2, Search, Pencil, Layers, AlertTriangle, Archive, ChevronRight, X, CalendarDays } from 'lucide-react'
 import { supabase } from '@/lib/supabase'
+import { PeringatanKomponenPaket } from '@/components/PeringatanKomponenPaket'
 import { SkeletonPaketKelas } from '@/components/skeleton/SkeletonTagihan'
 
 const formatRupiah = (n: number) => 'Rp ' + n.toLocaleString('id-ID')
@@ -792,6 +793,9 @@ export default function PaketPerKelasPage() {
                   )}
                 </div>
 
+                <PeringatanKomponenPaket asal={{ jenis: 'paket' }} style={{ marginBottom: '1rem' }}
+                  komponen={komponenList.filter(k => checkedKomponenIds.includes(k.id))} />
+
                 {/* Total card */}
                 {totalKomponen > 0 && (
                   <div style={{ background: '#F8FAFC', border: '1.5px solid #E2E8F0', borderRadius: 10, padding: '0.875rem 1.25rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.25rem' }}>
@@ -1192,6 +1196,12 @@ export default function PaketPerKelasPage() {
                 )
               })}
             </div>
+
+            {/* Yang berubah saja: komponen yang baru ditambahkan, atau semuanya untuk kelas yang baru ditambahkan */}
+            <PeringatanKomponenPaket asal={{ jenis: 'paket' }} style={{ marginBottom: '1.25rem' }}
+              komponen={komponenList.filter(k => editSelectedKomponenIds.includes(k.id) && (
+                !editTarget.komponen_list.some(kp => kp.komponen_id === k.id)
+                || editSelectedKelasIds.some(id => !editTarget.kelas_list.some(kl => kl.id === id))))} />
 
             {/* Actions */}
             <div style={{ display: 'flex', gap: '0.75rem' }}>
