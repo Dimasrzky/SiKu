@@ -49,21 +49,21 @@ export const sKetMetrik:    CSSProperties = { fontSize: '1rem', lineHeight: 1.4,
 /** Nilai dan rinciannya menjorok dari judul kartu, seperti di mockup */
 export const sIsiMetrik:    CSSProperties = { paddingLeft: '1rem', marginTop: '1.1rem' }
 
-const BarisRincian = ({ warna, label, nilai, warnaNilai = WARNA.abu }: { warna: string; label: string; nilai: number; warnaNilai?: string }) => (
+const BarisRincian = ({ warna, label, nilai }: { warna: string; label: string; nilai: number }) => (
   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem' }}>
     <span style={{ ...sKetMetrik, display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
       <span style={{ width: 6, height: 6, borderRadius: '50%', background: warna, flexShrink: 0 }} />
       {label}
     </span>
-    <Ringkas nilai={nilai} style={{ ...sKetMetrik, color: warnaNilai }} />
+    <Ringkas nilai={nilai} style={{ ...sKetMetrik, color: WARNA.abu }} />
   </div>
 )
 
 /**
- * Tiga kartu: tanpa Ketepatan waktu, dan Total tunggakan = tagihan bulan lalu yang
- * belum jatuh tempo + menunggak — sama dengan "Total Tunggakan Aktif" di Dashboard.
- * Tagihan bulan berjalan baru ikut setelah jatuh temponya lewat (keputusan user
- * 4 Nov 2026). Tingkat pelunasan tetap hanya tagihan yang sudah jatuh tempo.
+ * Tiga kartu: tanpa Ketepatan waktu. Total tunggakan hanya yang sudah lewat jatuh tempo,
+ * sama dengan "Total Tunggakan Aktif" di Dashboard. Tagihan yang belum jatuh tempo,
+ * termasuk bulan berjalan, tampil di baris tersendiri di luar totalnya (keputusan user
+ * 2 Des 2026). Tingkat pelunasan tetap hanya tagihan yang sudah jatuh tempo.
  *
  * Tunggakan sebelum tahun ajaran terpilih tampil di baris tersendiri, di luar totalnya,
  * dan hanya kalau ada (keputusan user 29 Nov 2026) — sama dengan kartu di Dashboard.
@@ -115,10 +115,10 @@ export const KartuRingkasanUtama = ({ ringkasan, pemasukan, diMuka, tahunSebelum
           <TriangleAlert size={26} color={WARNA.navy} strokeWidth={2} aria-hidden />
         </div>
         <div style={sIsiMetrik}>
-          <div style={{ ...sNilaiMetrik, ...sGarisBawah }}>{fmt(ringkasan.akanMasuk + ringkasan.tunggakanBerjalan)}</div>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', marginTop: '0.85rem' }}>
+          <div style={{ ...sNilaiMetrik, ...sGarisBawah }}>{fmt(ringkasan.tunggakanBerjalan)}</div>
+          <div style={{ marginTop: '0.85rem' }}>
             <BarisRincian warna={WARNA.hijau} label="Belum jatuh tempo" nilai={ringkasan.akanMasuk} />
-            <BarisRincian warna={WARNA.merah} label="Menunggak" nilai={ringkasan.tunggakanBerjalan} warnaNilai={WARNA.merah} />
+            <div style={{ ...sKetMetrik, fontSize: '0.85rem', paddingLeft: 'calc(6px + 0.45rem)' }}>Di luar total tunggakan</div>
           </div>
           {tahunSebelumnya > 0 && (
             <div style={{ ...sKetMetrik, marginTop: '0.75rem', paddingTop: '0.6rem', borderTop: `1px solid ${WARNA.garis}`, lineHeight: 1.45 }}>

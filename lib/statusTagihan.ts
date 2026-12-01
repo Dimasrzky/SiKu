@@ -64,10 +64,12 @@ export const tanpaKewajiban = (totalNominal: number): boolean => totalNominal <=
  * di seluruh halaman supaya tidak pernah berselisih.
  *
  * - tagihan Rp 0 → lunas (lihat tanpaKewajiban)
- * - lunas / cicilan → apa adanya; cicilan berarti pembayaran sedang berjalan
- * - belum bayar dan sudah lewat jatuh tempo → menunggak
+ * - lunas → apa adanya
+ * - belum lunas dan sudah lewat jatuh tempo → menunggak, termasuk yang sedang dicicil
+ *   (keputusan user 2 Des 2026); yang dihitung tunggakan hanya sisanya
  * - alumni yang belum lunas → menunggak tanpa memandang tanggal, karena mereka
  *   sudah lulus dan tidak punya siklus bulan berjalan lagi
+ * - selain itu → cicilan atau belum bayar, sampai akhir hari jatuh tempo
  */
 export function statusEfektif(
   status: string,
@@ -77,6 +79,6 @@ export function statusEfektif(
 ): StatusTagihan {
   if (tanpaKewajiban(totalNominal)) return 'lunas'
   if (status === 'lunas')   return 'lunas'
-  if (status === 'cicilan') return 'cicilan'
-  return lewatTempo || isAlumni ? 'menunggak' : 'belum_bayar'
+  if (lewatTempo || isAlumni) return 'menunggak'
+  return status === 'cicilan' ? 'cicilan' : 'belum_bayar'
 }

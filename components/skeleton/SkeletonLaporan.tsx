@@ -162,9 +162,9 @@ export const SkeletonLaporan = () => (
             </div>
             <div style={sIsiMetrik}>
               <div style={sGarisBawah}><BlokTeks lebar={190} ukuran="1.9rem" tinggiBaris={1.15} /></div>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', marginTop: '0.85rem' }}>
+              <div style={{ marginTop: '0.85rem' }}>
                 <BarisRincian warna={WARNA.hijau} label="Belum jatuh tempo" />
-                <BarisRincian warna={WARNA.merah} label="Menunggak" />
+                <div style={{ ...sKetMetrik, fontSize: '0.85rem', paddingLeft: 'calc(6px + 0.45rem)' }}>Di luar total tunggakan</div>
               </div>
             </div>
           </div>
@@ -421,7 +421,7 @@ export const SkeletonLaporanJenjang = ({ jenjang }: { jenjang: string }) => (
       <div style={{ ...sKartu, marginBottom: '1rem' }}>
         <div style={sJudulPanel}>Tagihan vs realisasi jenjang {jenjang.toLowerCase()}</div>
         <div style={{ ...sSubjudulPanel, marginBottom: '0.75rem' }}>
-          Per bulan jatuh tempo, termasuk tunggakan bulan sebelumnya · 12 bulan terakhir · tidak mengikuti filter periode
+          Per bulan tagihan, termasuk tunggakan bulan sebelumnya · 12 bulan terakhir · tidak mengikuti filter periode
         </div>
         <div style={{ marginBottom: '0.75rem' }}><KepalaTren /></div>
         <GrafikTren />

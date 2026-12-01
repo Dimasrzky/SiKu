@@ -1,15 +1,15 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { ambilSemua } from '../ambilSemua'
 import { runGenerate } from '../generateTagihan'
-import { belumTiba } from '../metrikLaporan'
-import { selisihHari } from '../metrikLaporan'
+import { belumTiba, selisihHari } from '../metrikLaporan'
+import { terbitkanBulanIni } from '../terbitkanOtomatis'
 import { jadwalPengingat, SELECT_JADWAL_PENGINGAT, type BarisJadwalPengingat } from './jadwal'
 import { KONFIG_PENGINGAT, type KonfigPengingat } from './konfig'
 import { ringkasOtomatis } from './kelayakan'
 import { lolosPembatas, muatPembatas, pilihSender, sisipkanJob } from './pembatas'
 import { dalamCooldown, muatPenilaian, type PenilaianSiswa } from './penilaian'
 import { muatKonteksPesan, susunIsiJob, type IsiJob } from './pesan'
-import { awalHariWIB, bulanTahunWIB } from './waktu'
+import { awalHariWIB } from './waktu'
 
 // Pengingat otomatis: tiap pagi, tagihan yang jatuh tempo 7, 3, atau 1 hari lagi
 // dibuatkan job prioritas 1 (keputusan 1 Okt 2026 — spec aslinya mengingatkan pada hari
@@ -18,9 +18,9 @@ import { awalHariWIB, bulanTahunWIB } from './waktu'
 // sudah dikonfirmasi, dan kelas yang dipilih di modal "Ingatkan orang tua". Tidak ada
 // pesan yang dikirim dari sini.
 //
-// Sebelum menilai, tagihan bulan berjalan diterbitkan lebih dulu dengan fungsi yang sama
-// dengan halaman Tagihan Aktif — tanpa itu pengingat bergantung pada admin membuka
-// halaman tersebut. Hanya bulan berjalan: tagihan bulan depan tidak diterbitkan lebih awal.
+// Sebelum menilai, tagihan bulan berjalan yang belum ada diterbitkan lebih dulu. Biasanya
+// sudah terbit pukul 00.05 (lib/terbitkanOtomatis); ini cadangannya kalau gagal. Hanya
+// bulan berjalan: tagihan bulan depan tidak diterbitkan lebih awal.
 //
 // Khusus server (service role). Jangan diimpor dari komponen 'use client'.
 
@@ -98,32 +98,6 @@ async function sekolahPenerima(db: SupabaseClient): Promise<{ data: SekolahPener
       jadwal:     jadwalPengingat(b),
     })),
     error: null,
-  }
-}
-
-/**
- * Terbitkan tagihan bulan berjalan (kalender WIB) untuk satu sekolah. Mengembalikan
- * alasannya kalau tidak terbit, null kalau beres. Tidak pernah melempar: gagal terbit
- * tidak boleh menghentikan pengingat untuk tagihan yang sudah ada.
- */
-async function terbitkanBulanIni(
-  db: SupabaseClient, sekolahId: string, sekarang: Date, terbitkan: typeof runGenerate,
-): Promise<string | null> {
-  try {
-    // Halaman Tagihan Aktif membaca baris ini tanpa sekolah_id karena RLS yang
-    // menyaringnya; di sini service role, jadi sekolahnya wajib disebut
-    const { data, error } = await db
-      .from('tahun_ajaran').select('nama').eq('sekolah_id', sekolahId).eq('is_aktif', true).maybeSingle()
-    if (error) return 'Tahun ajaran aktif gagal dimuat.'
-    const tahunAjaran = (data as { nama: string | null } | null)?.nama
-    if (!tahunAjaran) return 'Belum ada tahun ajaran aktif.'
-
-    const { bulan, tahun } = bulanTahunWIB(sekarang)
-    const hasil = await terbitkan(db, sekolahId, tahunAjaran, bulan, tahun)
-    return hasil.success ? null : (hasil.error ?? 'Tagihan gagal diterbitkan.')
-  } catch (e) {
-    console.error(`[pengingat] penerbitan tagihan sekolah ${sekolahId} melempar galat: ${e instanceof Error ? e.message : 'galat tidak dikenal'}`)
-    return 'Tagihan gagal diterbitkan.'
   }
 }
 

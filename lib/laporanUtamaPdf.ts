@@ -123,7 +123,7 @@ function tulisSatuKolom(m: MetrikUtama, gabungan: MetrikUtama, judulBagian: Judu
   judulBagian('Komposisi Status Pembayaran', m.diMuka.total > 0)
   tabel([['Status', 'Jumlah Tagihan']], m.komposisiTagihan.map(d => [d.label, String(d.value)]))
 
-  judulBagian('Tagihan vs Realisasi per Bulan Jatuh Tempo (12 Bulan Terakhir)')
+  judulBagian('Tagihan vs Realisasi per Bulan Tagihan (12 Bulan Terakhir)')
   // Tagihan tiap bulan sudah digabung dengan tunggakan bulan sebelumnya; kolom
   // "Termasuk Tunggakan" memperlihatkan porsinya supaya tidak dijumlahkan antarbulan
   tabel([['Bulan', 'Tagihan', 'Termasuk Tunggakan', 'Terbayar', 'Pelunasan']], m.tren.map(t => [
@@ -219,7 +219,7 @@ function tulisPerKomponen(o: OpsiLaporanUtama, judulBagian: JudulBagian, tabel: 
     kolom[0].m.komposisiTagihan.map((d, i) => [d.label, ...kolom.map(k => String(k.m.komposisiTagihan[i]?.value ?? 0))]),
     kolomRata(lebarIsi, 70, kolom.length))
 
-  judulBagian('Tagihan vs Realisasi per Bulan Jatuh Tempo, 12 Bulan Terakhir (Rupiah)')
+  judulBagian('Tagihan vs Realisasi per Bulan Tagihan, 12 Bulan Terakhir (Rupiah)')
   // Bulan-bulan tren sama untuk setiap kolom: dihitung dari waktu dan tahun ajaran yang sama
   tabel(kepalaKelompok('Bulan', kolom, ['Tagihan', 'Termasuk Tunggakan', 'Terbayar', 'Pelunasan']),
     kolom[0].m.tren.map((titik, i) => [

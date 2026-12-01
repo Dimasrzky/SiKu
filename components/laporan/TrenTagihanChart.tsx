@@ -42,7 +42,7 @@ function pathKolom(x: number, yAtas: number, w: number, h: number, bulatAtas: bo
 }
 
 /**
- * Satu bulan seperti tabel dan tooltip menampilkannya: tagihan yang jatuh tempo di
+ * Satu bulan seperti tabel dan tooltip menampilkannya: tagihan
  * bulan itu sendiri dipisah dari tunggakan lama. Realisasi tetap terbayar ÷ (tagihan
  * bulan itu + tunggakan lama), rumus 1 Okt 2026 — `titik.tagihan` sudah gabungan keduanya.
  */
@@ -144,7 +144,7 @@ function selTabel(kolom: number, jumlahKolom: number, adaGaris: boolean, vertika
 }
 
 /**
- * Satu kolom per bulan jatuh tempo: tinggi kolom = tagihan bulan itu ditambah
+ * Satu kolom per bulan tagihan: tinggi kolom = tagihan bulan itu ditambah
  * tunggakan bulan-bulan sebelumnya yang masih belum dibayar, bagian hijau = yang
  * sudah terbayar, bagian kuning = sisanya. Tabel dan tooltip memisahkan tagihan bulan
  * itu dari tunggakan lamanya.
@@ -328,7 +328,7 @@ export function TrenTagihanChart({ data, ringkasAwalPakai = false, judul }: {
 
   const grafik = (
     <svg viewBox={`0 0 ${LEBAR} ${TINGGI}`} style={{ width: '100%', height: TINGGI, display: 'block' }}
-      role="img" aria-label={`Tagihan dan realisasi per bulan jatuh tempo, ${slotGrafik.length} bulan`}>
+      role="img" aria-label={`Tagihan dan realisasi per bulan tagihan, ${slotGrafik.length} bulan`}>
       {aktif !== null && slotGrafik[aktif]?.titik && (
         <rect x={KIRI + aktif * pita} y={ATAS} width={pita} height={tinggiPlot} fill="#F4F6FA" />
       )}

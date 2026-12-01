@@ -12,11 +12,11 @@ import Link from 'next/link'
 import { supabase } from '@/lib/supabase'
 import { ambilSemua } from '@/lib/ambilSemua'
 import { buildPesanTagihanText, buildWaMeLink } from '@/lib/templates/waTagihan'
-import { batasJatuhTempo, lewatJatuhTempo, statusEfektif, tanpaKewajiban } from '@/lib/statusTagihan'
+import { batasJatuhTempo, lewatJatuhTempo, tanpaKewajiban } from '@/lib/statusTagihan'
 import { periodeIndex, TA_PERIODE_SELECT, type PeriodeTahunAjaran } from '@/lib/komponenTagihan'
 import { pesanPenahanTerbit, statusPenerbitan } from '@/lib/statusPenerbitan'
-import { tunggakanTahunSebelumnya } from '@/lib/metrikLaporan'
-import { sisaTagihan, tunggakanSebelum } from '@/lib/tagihanTertagih'
+import { adalahTunggakan, tunggakanTahunSebelumnya } from '@/lib/metrikLaporan'
+import { sisaTagihan } from '@/lib/tagihanTertagih'
 import { bacaPilihanTersimpan, bagiPerUnit, tagihanBukti } from '@/lib/rincianKomponen'
 import { usePengingat } from '@/lib/usePengingat'
 import { usePengingatManual } from '@/lib/usePengingatManual'
@@ -114,7 +114,7 @@ interface PaketKomposisiRaw {
   paket_komponen: { nominal: number; komponen: { nama: string; kelas_warna: string | null } | null }[]
 }
 
-interface TrenItem      { short: string; bulanTahun: string; berjalan: boolean; terkumpul: number; tunggakan: number }
+interface TrenItem      { short: string; bulanTahun: string; berjalan: boolean; terkumpul: number; belumDibayar: number }
 interface KomposisiItem { nama: string; nominal: number; persen: number }
 interface KelasItem     { nama: string; lunas: number; total: number }
 
@@ -191,7 +191,7 @@ function BarChart({ data }: { data: TrenItem[] }) {
   // Hook harus dipanggil sebelum return bersyarat di bawah
   const [aktif, setAktif] = useState<number | null>(null)
   if (!data.length) return null
-  const max    = Math.max(...data.map(d => Math.max(d.terkumpul, d.tunggakan)), 1)
+  const max    = Math.max(...data.map(d => Math.max(d.terkumpul, d.belumDibayar)), 1)
   const bW     = 60
   const bGap   = 10
   const gGap   = 80
@@ -221,7 +221,7 @@ function BarChart({ data }: { data: TrenItem[] }) {
         {data.map((d, i) => {
           const x  = padX + i * (gW + gGap)
           const h1 = (d.terkumpul / max) * cH
-          const h2 = (d.tunggakan / max) * cH
+          const h2 = (d.belumDibayar / max) * cH
           return (
             <g key={d.short}>
               <rect x={x}             y={cH - h1} width={bW} height={Math.max(h1, 3)} rx={8} fill={WARNA_TERKUMPUL} filter="url(#bayangan-batang)" />
@@ -236,7 +236,7 @@ function BarChart({ data }: { data: TrenItem[] }) {
           <rect key={`hit-${d.short}`}
             x={pitaX(i)} y={0} width={pitaW} height={chartH}
             fill="transparent" tabIndex={0} style={{ outline: 'none', cursor: 'default' }}
-            aria-label={`${d.bulanTahun}: terkumpul ${rpFull(d.terkumpul)}, tunggakan ${rpFull(d.tunggakan)}`}
+            aria-label={`${d.bulanTahun}: terkumpul ${rpFull(d.terkumpul)}, belum dibayar ${rpFull(d.belumDibayar)}`}
             onMouseEnter={() => setAktif(i)} onFocus={() => setAktif(i)} onBlur={() => setAktif(null)} />
         ))}
       </svg>
@@ -255,7 +255,7 @@ function BarChart({ data }: { data: TrenItem[] }) {
           </div>
           {[
             { warna: WARNA_TERKUMPUL, nilai: titikAktif.terkumpul, label: 'terkumpul' },
-            { warna: WARNA_TUNGGAKAN, nilai: titikAktif.tunggakan, label: 'tunggakan' },
+            { warna: WARNA_TUNGGAKAN, nilai: titikAktif.belumDibayar, label: 'belum dibayar' },
           ].map(r => (
             <div key={r.label} style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 3 }}>
               <span style={{ width: 12, height: 2, borderRadius: 1, background: r.warna, flexShrink: 0 }} />
@@ -456,22 +456,16 @@ async function loadDashData(sid: string, siswaTotal: number): Promise<DashData> 
         && idx <= periodeIndex(selesai.getMonth() + 1, selesai.getFullYear())
   }
 
-  // Sama dengan status Menunggak di Tagihan Aktif: tagihan bulan-bulan sebelumnya yang
-  // masih bersisa setelah jatuh tempo (tunggakanSebelum — sisa cicilan ikut, keputusan
-  // 3 Okt 2026), dan tagihan bulan ini yang belum dibayar sama sekali setelah jatuh
-  // tempo. Cicilan bulan berjalan tetap berstatus Cicilan, bukan Menunggak.
-  const periodeIni = periodeIndex(bulanIni, tahunIni)
+  // Sama dengan status Menunggak di Tagihan Aktif dan Total tunggakan di Laporan: semua
+  // tagihan yang masih bersisa setelah jatuh tempo, bulan lalu maupun bulan ini, termasuk
+  // sisa cicilan (adalahTunggakan, keputusan user 2 Des 2026).
   const tagihanTerbayar = allTagihan
     .map(t => ({ ...t, is_alumni: t.siswa?.status === 'alumni', terbayar: dibayarPerTagihan.get(t.id) ?? 0 }))
   // Tunggakan dari tahun ajaran mana pun
   const semuaTunggakan = tagihanTerbayar
-    .filter(t => periodeIndex(t.bulan, t.tahun) < periodeIni
-      ? tunggakanSebelum(t, periodeIni, now)
-      : periodeIndex(t.bulan, t.tahun) === periodeIni
-        && statusEfektif(t.status, lewatJatuhTempo(t, now), t.is_alumni, t.total_nominal) === 'menunggak')
+    .filter(t => adalahTunggakan(t, now))
     .map(t => ({ ...t, sisa: sisaTagihan(t) }))
-    .filter(t => t.sisa > 0)
-  // Hanya tahun ajaran aktif — dasar grafik tren, seperti kartu totalnya
+  // Hanya tahun ajaran aktif — dasar kartu totalnya dan grafik tren
   const tunggakanRows = semuaTunggakan.filter(t => dalamPeriodeAktif(t.bulan, t.tahun))
 
   // Jumlah siswa menunggak = isi filter Menunggak di Tagihan Aktif, tujuan tautan "Ingatkan
@@ -486,18 +480,10 @@ async function loadDashData(sid: string, siswaTotal: number): Promise<DashData> 
   // Baris di bawah kartu Total Tunggakan Aktif, di luar totalnya — sama dengan di Laporan
   const tunggakanTahunLama = tunggakanTahunSebelumnya(tagihanTerbayar, taPeriode, now)
 
-  // "Total Tunggakan Aktif" = sisa tagihan tahun ajaran aktif yang belum lunas: semua
-  // tagihan bulan-bulan lalu (sudah jatuh tempo atau belum, mis. tagihan Oktober yang
-  // jatuh tempo 15 November) + tagihan bulan ini yang jatuh temponya sudah lewat.
-  // Tagihan bulan ini yang belum jatuh tempo belum dihitung (keputusan user 4 Nov
-  // 2026). Sama dengan "Total tunggakan" di Laporan (lib/metrikLaporan hitungRingkasan).
-  const totalTunggakan = allTagihan
-    .filter(t => t.status !== 'lunas'
-      && dalamPeriodeAktif(t.bulan, t.tahun)
-      && (periodeIndex(t.bulan, t.tahun) < periodeIni
-        || (periodeIndex(t.bulan, t.tahun) === periodeIni
-          && (t.siswa?.status === 'alumni' || lewatJatuhTempo(t, now)))))
-    .reduce((s, t) => s + sisaTagihan({ total_nominal: t.total_nominal, terbayar: dibayarPerTagihan.get(t.id) ?? 0 }), 0)
+  // "Total Tunggakan Aktif" = sisa tagihan tahun ajaran aktif yang sudah lewat jatuh tempo
+  // (keputusan user 2 Des 2026, menggantikan 4 Nov 2026). Sama dengan "Total tunggakan" di
+  // Laporan (lib/metrikLaporan hitungRingkasan).
+  const totalTunggakan = tunggakanRows.reduce((s, t) => s + t.sisa, 0)
 
   // ── Beasiswa ───────────────────────────────────────────────────────────────
   const activeBsSiswa    = bsProgs.flatMap(bs =>
@@ -542,19 +528,18 @@ async function loadDashData(sid: string, siswaTotal: number): Promise<DashData> 
   )
 
   // ── Tren 6 bulan ──────────────────────────────────────────────────────────
-  // Tunggakan tiap bulan = tagihan bulan itu yang belum lunas + tunggakan bulan-bulan
-  // sebelumnya yang sudah lewat jatuh tempo dan sampai sekarang belum dibayar
-  // (tunggakanRows). Tagihan bulan lalu yang belum jatuh tempo tetap di batang
-  // bulannya sendiri (keputusan user 30 Okt 2026), dan tagihan bulan berjalan baru
-  // masuk batangnya setelah jatuh temponya lewat (keputusan user 4 Nov 2026). Sama
-  // dengan "Tagihan vs realisasi" di Laporan (lib/metrikLaporan trenTagihanRealisasi).
+  // Belum dibayar tiap bulan = tagihan bulan itu yang belum lunas, jatuh tempo atau belum,
+  // + tunggakan bulan-bulan sebelumnya yang sampai sekarang belum dibayar
+  // (tunggakanRows). Tagihan yang belum jatuh tempo tetap di batang bulannya sendiri
+  // (keputusan user 30 Okt 2026), dan bulan berjalan masuk sejak terbit di awal bulan
+  // (keputusan user 2 Des 2026). Sama dengan "Tagihan vs realisasi" di Laporan
+  // (lib/metrikLaporan trenTagihanRealisasi).
   const trenData: TrenItem[] = last6.map(({ short, bulan, tahun }, idx) => {
     const d = new Date(now.getFullYear(), now.getMonth() - (5 - idx), 1)
     const b = d.getMonth() + 1
     const y = d.getFullYear()
     const berjalan = idx === last6.length - 1
-    const mRows = allTagihan.filter(t => t.bulan === b && t.tahun === y
-      && (!berjalan || t.siswa?.status === 'alumni' || lewatJatuhTempo(t, now)))
+    const mRows = allTagihan.filter(t => t.bulan === b && t.tahun === y)
     const periode = periodeIndex(b, y)
     const tunggakanSebelumnya = tunggakanRows
       .filter(t => periodeIndex(t.bulan, t.tahun) < periode)
@@ -564,7 +549,7 @@ async function loadDashData(sid: string, siswaTotal: number): Promise<DashData> 
       bulanTahun: `${bulan} ${tahun}`,
       berjalan,
       terkumpul: mRows.filter(t => t.status === 'lunas').reduce((s, t) => s + t.total_nominal, 0),
-      tunggakan: mRows.filter(t => t.status !== 'lunas').reduce((s, t) => s + t.total_nominal, 0) + tunggakanSebelumnya,
+      belumDibayar: mRows.filter(t => t.status !== 'lunas').reduce((s, t) => s + t.total_nominal, 0) + tunggakanSebelumnya,
     }
   })
 
@@ -673,7 +658,10 @@ async function loadDashData(sid: string, siswaTotal: number): Promise<DashData> 
   // sudah dibayar sebagian. Ditaruh sebelum beasiswa: Dashboard hanya menampilkan satu
   // kabar per kategori, dan cicilan lebih perlu ditindaklanjuti.
   const cicilanMenunggu = verifikasiMenunggu.filter(v => v.jenis === 'cicilan')
-  const sedangMencicil  = tagihanIni.filter(t => t.status === 'cicilan')
+  // Sama dengan filter Cicilan di Tagihan Aktif, tujuan tautannya: siswa yang punya
+  // tunggakan berstatus Menunggak dan sudah masuk insight tunggakan di atas
+  const siswaTertunggak = new Set(semuaTunggakan.map(t => t.siswa_id))
+  const sedangMencicil  = tagihanIni.filter(t => t.status === 'cicilan' && !siswaTertunggak.has(t.siswa_id))
   if (cicilanMenunggu.length > 0) {
     const rencanaTerdekat = cicilanMenunggu.map(v => v.rencana_lunas).filter((r): r is string => !!r).sort()[0]
     insights.push({
@@ -1209,18 +1197,15 @@ export default function DashboardPage() {
                 .filter(s => s.kelas?.jenjang === maxLevel).length
 
               const now2 = new Date()
-              const periodeNow2 = periodeIndex(now2.getMonth() + 1, now2.getFullYear())
               const { data: tagihanRows } = await supabase
-                .from('tagihan').select('siswa_id, status, bulan, tahun, jatuh_tempo, total_nominal')
+                .from('tagihan').select('siswa_id, bulan, tahun, jatuh_tempo, total_nominal')
                 .eq('sekolah_id', sekolahId).neq('status', 'lunas').limit(5000)
 
-              // Aturan yang sama dengan kartu tunggakan: sisa cicilan bulan-bulan
-              // sebelumnya ikut, cicilan bulan berjalan tidak. Tagihan berstatus cicilan
-              // selalu masih bersisa — yang terbayar penuh berstatus lunas.
+              // Aturan yang sama dengan kartu tunggakan: yang lewat jatuh tempo, termasuk
+              // cicilan. Tagihan yang belum berstatus lunas selalu masih bersisa.
               const menunggak = new Set(
-                ((tagihanRows ?? []) as {siswa_id:string;status:string;bulan:number;tahun:number;jatuh_tempo:string|null;total_nominal:number}[])
-                  .filter(t => !tanpaKewajiban(t.total_nominal) && lewatJatuhTempo(t, now2)
-                    && (t.status === 'belum_bayar' || periodeIndex(t.bulan, t.tahun) < periodeNow2))
+                ((tagihanRows ?? []) as {siswa_id:string;bulan:number;tahun:number;jatuh_tempo:string|null;total_nominal:number}[])
+                  .filter(t => !tanpaKewajiban(t.total_nominal) && lewatJatuhTempo(t, now2))
                   .map(t => t.siswa_id)
               ).size
 
@@ -1262,7 +1247,7 @@ export default function DashboardPage() {
   // Di atas return bersyarat: daftar baris yang tampil dipakai hook pengingat di bawah
   const siswaBayarList   = data?.siswaBayarList ?? []
   const filteredSiswa    = siswaBayarList.filter(s => {
-    const isTunggakan = s.lewat_tempo && s.status === 'belum_bayar'
+    const isTunggakan = s.lewat_tempo && s.status !== 'lunas'
     const eff = s.has_verifikasi_menunggu ? 'menunggu_verifikasi' : isTunggakan ? 'tunggakan' : s.status
     if (tabAktif !== 'semua') {
       if (tabAktif === 'tunggakan' && !isTunggakan) return false
@@ -1755,7 +1740,7 @@ export default function DashboardPage() {
           <div style={{ display: 'flex', gap: '3rem' }}>
             {[
               { warna: WARNA_TERKUMPUL, label: 'Terkumpul' },
-              { warna: WARNA_TUNGGAKAN, label: 'Tunggakan' },
+              { warna: WARNA_TUNGGAKAN, label: 'Belum dibayar' },
             ].map(l => (
               <div key={l.label} style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: '0.95rem', color: '#3c3f45' }}>
                 <span style={{ width: 16, height: 16, borderRadius: 4, background: l.warna, flexShrink: 0 }} /> {l.label}
@@ -1904,7 +1889,7 @@ export default function DashboardPage() {
               ) : paginatedSiswa.map((siswa, i) => {
                 const effStatus = siswa.has_verifikasi_menunggu
                   ? 'menunggu_verifikasi'
-                  : (siswa.lewat_tempo && siswa.status === 'belum_bayar') ? 'tunggakan' : siswa.status
+                  : (siswa.lewat_tempo && siswa.status !== 'lunas') ? 'tunggakan' : siswa.status
                 // Sesudah pengingat terkirim: ikon Terkirim 3 detik, lalu hitung mundur "H-n"
                 const tanda = tandaKirim(pengingat, pengingatManual, siswa.id, waSentSuccess.has(siswa.id))
                 return (

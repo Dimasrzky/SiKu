@@ -107,10 +107,9 @@ export interface RingkasanMetrik {
   /** 0–100; null kalau belum ada tagihan yang jatuh tempo */
   tingkatPelunasan:   number | null
   /**
-   * Sisa belum dibayar dari tagihan BULAN-BULAN LALU yang belum jatuh tempo (mis.
-   * tagihan Oktober yang jatuh tempo 15 November). Tagihan bulan berjalan yang belum
-   * jatuh tempo belum dihitung di mana pun (keputusan user 4 Nov 2026), jadi
-   * Total tunggakan = ini + tunggakanBerjalan.
+   * Sisa belum dibayar dari tagihan yang sudah terbit tetapi belum jatuh tempo, termasuk
+   * bulan berjalan. Bukan tunggakan: di luar Total tunggakan, yang hanya berisi
+   * tunggakanBerjalan (keputusan user 2 Des 2026, menggantikan 4 Nov 2026).
    */
   akanMasuk:          number
   tunggakanBerjalan:  number
@@ -141,14 +140,13 @@ export function hitungRingkasan(rows: TagihanMetrik[], sekarang: Date): Ringkasa
   let nilaiJatuhTempo = 0, terbayarJatuhTempo = 0, akanMasuk = 0, tunggakanBerjalan = 0
   let jumlahDinilai = 0, jumlahTepatWaktu = 0, jumlahTelat = 0, totalHariTelat = 0
   const siswaMenunggak = new Set<string>()
-  const [tahunIni, bulanIni] = tanggalWIB(sekarang).split('-').map(Number)
-  const periodeIni = periodeIndex(bulanIni, tahunIni)
 
   for (const t of rows) {
     if (tanpaKewajiban(t.total_nominal)) continue
 
     if (!sudahJatuhTempo(t, sekarang)) {
-      if (!sudahLunas(t) && periodeIndex(t.bulan, t.tahun) < periodeIni) akanMasuk += sisaTagihan(t)
+      // Sisa bayar di muka baru ditagih saat bulannya tiba
+      if (!sudahLunas(t) && !belumTiba(t, sekarang)) akanMasuk += sisaTagihan(t)
       continue
     }
 
@@ -190,15 +188,15 @@ export function hitungRingkasan(rows: TagihanMetrik[], sekarang: Date): Ringkasa
 }
 
 /**
- * "Tunggakan tahun ajaran sebelumnya" (keputusan user 29 Nov 2026): sisa semua tagihan
+ * "Tunggakan tahun ajaran sebelumnya" (keputusan user 29 Nov 2026): sisa semua tunggakan
  * dari bulan-bulan SEBELUM tahun ajaran itu dimulai — yang dimasukkan lewat Input
  * Tunggakan maupun yang dulu diterbitkan SiKu. Baris tersendiri di bawah Total tunggakan
  * Dashboard (tahun ajaran aktif) dan Laporan (tahun ajaran yang dipilih). Total tunggakan
  * hanya memuat bulan di dalam tahun ajarannya, jadi keduanya tidak pernah tumpang tindih.
  *
- * Aturannya sama dengan Total tunggakan: semua bulan lalu yang masih bersisa, sudah jatuh
- * tempo atau belum. Bulan berjalan tidak pernah ikut. Tanpa tahun ajaran hasilnya 0,
- * karena Total tunggakan sudah memuat semuanya.
+ * Aturannya sama dengan Total tunggakan: hanya yang sudah lewat jatuh tempo (2 Des 2026).
+ * Bulan berjalan tidak pernah ikut. Tanpa tahun ajaran hasilnya 0, karena Total tunggakan
+ * sudah memuat semuanya.
  */
 export function tunggakanTahunSebelumnya(
   rows: TagihanSisaDasar[],
@@ -209,7 +207,7 @@ export function tunggakanTahunSebelumnya(
   const [tahunIni, bulanIni] = tanggalWIB(sekarang).split('-').map(Number)
   const batas = Math.min(periodeDariISO(tahunAjaran.tanggal_mulai), periodeIndex(bulanIni, tahunIni))
   return rows
-    .filter(t => periodeIndex(t.bulan, t.tahun) < batas && !tanpaKewajiban(t.total_nominal) && !sudahLunas(t))
+    .filter(t => periodeIndex(t.bulan, t.tahun) < batas && adalahTunggakan(t, sekarang))
     .reduce((s, t) => s + sisaTagihan(t), 0)
 }
 
@@ -369,9 +367,8 @@ export interface TitikTren {
  * tunggakan setelah 15 November lewat. Batang bulan lalu masih bisa naik ketika
  * tunggakannya dilunasi belakangan.
  *
- * Tagihan BULAN BERJALAN baru masuk batangnya setelah jatuh temponya lewat (keputusan
- * user 4 Nov 2026): tanggal 4 November batang November masih kosong, terisi sesudah
- * 15 November. Tagihan bulan-bulan lalu tetap tampil di batangnya walau belum jatuh tempo.
+ * Tagihan bulan berjalan masuk batangnya sejak terbit di awal bulan, tanpa menunggu jatuh
+ * tempo (keputusan user 2 Des 2026, menggantikan 4 Nov 2026).
  *
  * Tagihan tiap bulan digabung dengan tunggakan bulan-bulan sebelumnya yang masih
  * belum dibayar (adalahTunggakan — sisa cicilan ikut), sehingga bulan terakhir
@@ -412,7 +409,6 @@ export function trenTagihanRealisasi<T extends TagihanMetrik>(
     }
     const i = indeks.get(`${tahun}-${bulan}`)
     if (i === undefined) continue
-    if (titik[i].berjalan && !sudahJatuhTempo(t, sekarang)) continue
     titik[i].tagihan  += t.total_nominal
     titik[i].terbayar += Math.min(t.terbayar, t.total_nominal)
     perBulan[i].push(t)

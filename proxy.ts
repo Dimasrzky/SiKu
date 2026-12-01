@@ -14,6 +14,7 @@ const PUBLIC_PATHS = [
   '/api/admin',              // login/logout/aksi admin verifikasi — cek sesi sendiri di masing-masing route
   '/api/reminders/worker',   // worker antrean pengingat, dipanggil pg_cron — cek CRON_SECRET sendiri di route-nya
   '/api/reminders/cron',     // pengingat otomatis harian, dipanggil pg_cron — cek CRON_SECRET sendiri di route-nya
+  '/api/tagihan/terbitkan',  // penerbitan tagihan harian, dipanggil pg_cron — cek CRON_SECRET sendiri di route-nya
 ]
 
 function isPublicPath(pathname: string): boolean {

@@ -155,7 +155,7 @@ export const SkeletonDashboard = ({ nama, keterangan, tanggal, periode }: {
           </div>
         </div>
         <div style={{ display: 'flex', gap: '3rem' }}>
-          {[{ warna: '#69C183', label: 'Terkumpul' }, { warna: '#DE6666', label: 'Tunggakan' }].map(l => (
+          {[{ warna: '#69C183', label: 'Terkumpul' }, { warna: '#DE6666', label: 'Belum dibayar' }].map(l => (
             <div key={l.label} style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: '0.95rem', color: '#3c3f45' }}>
               <span style={{ width: 16, height: 16, borderRadius: 4, background: l.warna, flexShrink: 0 }} /> {l.label}
             </div>
