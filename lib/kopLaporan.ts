@@ -4,7 +4,7 @@ import { muatLogoSekolah } from './logoSekolahKlien'
 // Kop laporan untuk semua unduhan PDF dan Excel di menu Laporan: logo yayasan di kiri,
 // logo sekolah di kanan, di tengah nama yayasan, nama sekolah, alamat, email, dan
 // Hotline (No. WhatsApp Resmi). Keputusan user 31 Okt 2026: semua isian itu — termasuk
-// kedua logo — wajib terisi sebelum laporan bisa diunduh. PDF juga diakhiri blok tanda
+// logo sekolah — wajib terisi sebelum laporan bisa diunduh. PDF juga diakhiri blok tanda
 // tangan (kota + tanggal, kepala, bendahara, ketua yayasan); isiannya hanya wajib untuk
 // unduhan PDF, karena Excel tidak memakai tanda tangan. Hanya untuk 'use client'.
 
@@ -47,7 +47,8 @@ export interface DataKop {
   email:       string
   /** Bentuk lokal, mis. "082322575580" */
   telepon:     string
-  logoYayasan: GambarKop
+  /** Opsional (keputusan user 2 Des 2026): null = sekolah tidak punya logo yayasan */
+  logoYayasan: GambarKop | null
   logoSekolah: GambarKop
   /** Untuk unduhan Excel isiannya boleh kosong — tidak dipakai */
   tandaTangan: TandaTangan
@@ -149,7 +150,8 @@ async function bacaGambar(dataUrl: string | null): Promise<GambarKop | null> {
 
 /**
  * Baca isian kop terbaru dari database (bukan dari state halaman, supaya perubahan di
- * Pengaturan langsung berlaku) beserta kedua logonya, lalu periksa kelengkapannya.
+ * Pengaturan langsung berlaku) beserta logonya, lalu periksa kelengkapannya. Logo yayasan
+ * boleh belum diunggah; yang sudah diunggah tetapi gagal dimuat menghentikan unduhan.
  * Isian tanda tangan hanya diperiksa untuk unduhan PDF.
  */
 export async function muatKopLaporan(sekolahId: string, format: FormatUnduhan): Promise<Hasil<KopLaporan>> {
@@ -185,6 +187,12 @@ export async function muatKopLaporan(sekolahId: string, format: FormatUnduhan): 
     if (sekolah && s.logo_sekolah_path) cacheLogo.set(s.logo_sekolah_path, sekolah)
   }
 
+  // Server membalas null juga untuk berkas yang gagal diunduh. Tanpa ini laporan terunduh
+  // tanpa logo yayasan padahal sekolahnya punya.
+  if (s.logo_yayasan_path && !logoYayasan) {
+    return { data: null, error: 'Logo yayasan gagal dimuat. Coba lagi. Kalau tetap gagal, unggah ulang atau hapus logonya di Pengaturan.' }
+  }
+
   const isian = {
     namaYayasan: namaYayasanKop(s.yayasan ?? ''),
     namaSekolah: (s.nama ?? '').trim(),
@@ -200,7 +208,6 @@ export async function muatKopLaporan(sekolahId: string, format: FormatUnduhan): 
   if (!isian.alamat)      kurang.push('alamat sekolah')
   if (!isian.namaYayasan) kurang.push('nama yayasan')
   if (!isian.telepon)     kurang.push('nomor telepon sekolah')
-  if (!logoYayasan)       kurang.push('logo yayasan')
   if (!logoSekolah)       kurang.push('logo sekolah')
 
   const tandaTangan: TandaTangan = {
@@ -217,6 +224,6 @@ export async function muatKopLaporan(sekolahId: string, format: FormatUnduhan): 
     if (!tandaTangan.bendahara)    kurang.push('nama bendahara')
   }
 
-  if (kurang.length > 0 || !logoYayasan || !logoSekolah) return { data: { kop: null, kurang }, error: null }
+  if (kurang.length > 0 || !logoSekolah) return { data: { kop: null, kurang }, error: null }
   return { data: { kop: { ...isian, logoYayasan, logoSekolah, tandaTangan }, kurang: [] }, error: null }
 }

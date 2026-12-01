@@ -10,7 +10,7 @@ import { FORMAT_LOGO, hapusLogoSekolah, siapkanLogo, simpanLogoSidebar, unggahLo
 
 const POSISI: Record<JenisLogo, string> = {
   yayasan: 'Tampil di sisi kiri kop laporan',
-  sekolah: 'Tampil di sisi kanan kop laporan',
+  sekolah: 'Di sisi kanan, atau kiri kalau tanpa logo yayasan',
 }
 
 const sTombol: CSSProperties = {
@@ -94,7 +94,10 @@ export const LogoKop = ({ logo, memuat, galatMuat, onBerubah, onTersimpan }: {
               </div>
 
               <div style={{ minWidth: 0 }}>
-                <div style={{ fontSize: '0.85rem', fontWeight: 700, color: 'var(--navy-dark)' }}>{LABEL_LOGO[jenis]}</div>
+                <div style={{ fontSize: '0.85rem', fontWeight: 700, color: 'var(--navy-dark)' }}>
+                  {LABEL_LOGO[jenis]}
+                  {jenis === 'yayasan' && <span style={{ fontWeight: 400, color: 'var(--text-muted)' }}> (Opsional)</span>}
+                </div>
                 <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)', marginTop: 2 }}>
                   {memuat ? 'Memuat logo...' : sibuk ? 'Memproses...' : POSISI[jenis]}
                 </div>
@@ -142,7 +145,7 @@ export const LogoKop = ({ logo, memuat, galatMuat, onBerubah, onTersimpan }: {
         })}
       </div>
       <div style={{ marginTop: 6, fontSize: '0.74rem', color: 'var(--text-muted)' }}>
-        PNG, JPG, atau WEBP. Tepi putih/transparan dipangkas otomatis. Kedua logo wajib ada untuk mengunduh laporan.
+        PNG, JPG, atau WEBP. Tepi putih/transparan dipangkas otomatis. Logo sekolah wajib ada untuk mengunduh laporan.
       </div>
       {pesanGalat && (
         <div style={{ marginTop: '0.5rem', fontSize: '0.8rem', color: '#DC2626', padding: '0.5rem 0.75rem', background: '#FEF2F2', borderRadius: 6 }}>

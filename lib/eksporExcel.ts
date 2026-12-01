@@ -2,10 +2,10 @@ import * as ExcelJSModul from 'exceljs'
 import type { Borders, Cell, Workbook, Worksheet } from 'exceljs'
 import { jsPDF } from 'jspdf'
 import type { DataKop, GambarKop } from './kopLaporan'
-import { susunTeksKop, ukuranMuat } from './kopPdf'
+import { posisiLogo, susunTeksKop, ukuranMuat } from './kopPdf'
 
 // Unduhan Excel laporan dengan kop yang sama seperti PDF: logo yayasan kiri, logo sekolah
-// kanan, nama yayasan, nama sekolah, alamat, email/Hotline, lalu garis tipis dan garis
+// kanan (atau kiri kalau tanpa logo yayasan), nama yayasan, nama sekolah, alamat, email/Hotline, lalu garis tipis dan garis
 // ganda. Memakai ExcelJS karena SheetJS edisi gratis tidak bisa menyisipkan gambar.
 // Modul ini berat (ExcelJS ±1 MB) — impor secara dinamis saat tombol Excel diklik.
 // Hanya untuk komponen 'use client'.
@@ -56,13 +56,14 @@ export async function bukuExcelBaru(): Promise<Workbook> {
 }
 
 // Logo cukup ditambahkan sekali ke tiap buku kerja, lalu dipakai semua lembarnya
-const logoBuku = new WeakMap<Workbook, { yayasan: number; sekolah: number }>()
+const logoBuku = new WeakMap<Workbook, { kiri: number; kanan: number | null }>()
 
-function idLogo(wb: Workbook, kop: DataKop): { yayasan: number; sekolah: number } {
+function idLogo(wb: Workbook, kop: DataKop): { kiri: number; kanan: number | null } {
   const ada = logoBuku.get(wb)
   if (ada) return ada
   const tambah = (g: GambarKop) => wb.addImage({ base64: g.dataUrl, extension: g.format === 'PNG' ? 'png' : 'jpeg' })
-  const id = { yayasan: tambah(kop.logoYayasan), sekolah: tambah(kop.logoSekolah) }
+  const logo = posisiLogo(kop)
+  const id = { kiri: tambah(logo.kiri), kanan: logo.kanan ? tambah(logo.kanan) : null }
   logoBuku.set(wb, id)
   return id
 }
@@ -104,8 +105,9 @@ export function lembarBerkop(wb: Workbook, kop: DataKop, opsi: OpsiLembar): { ws
 
   // Teks kop: pemenggalan baris alamat sama dengan PDF; nama tanpa skala huruf 80%
   // (Excel tidak punya), jadi ukurannya dicek ulang supaya tetap muat di antara logo
-  const logoKiri  = ukuranLogoPx(kop.logoYayasan)
-  const logoKanan = ukuranLogoPx(kop.logoSekolah)
+  const logo      = posisiLogo(kop)
+  const logoKiri  = ukuranLogoPx(logo.kiri)
+  const logoKanan = logo.kanan ? ukuranLogoPx(logo.kanan) : { w: 0, h: 0 }
   const ruangTeksMm = (lebarPx - 2 * (Math.max(logoKiri.w, logoKanan.w) + CELAH_LOGO_PX)) * MM_PER_PX
   const ukur = new jsPDF({ unit: 'mm' })
   const teks = susunTeksKop(ukur, kop, ruangTeksMm)
@@ -167,8 +169,8 @@ export function lembarBerkop(wb: Workbook, kop: DataKop, opsi: OpsiLembar): { ws
     }
     ws.addImage(idGambar, { tl: tl as unknown as { col: number; row: number }, ext: { width: ukuran.w, height: ukuran.h }, editAs: 'oneCell' })
   }
-  pasang(id.yayasan, 0, logoKiri)
-  pasang(id.sekolah, lebarPx - logoKanan.w, logoKanan)
+  pasang(id.kiri, 0, logoKiri)
+  if (id.kanan !== null) pasang(id.kanan, lebarPx - logoKanan.w, logoKanan)
 
   // Judul laporan
   r++

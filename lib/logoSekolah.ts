@@ -1,4 +1,5 @@
-// Logo kop laporan: logo yayasan di kiri kop, logo sekolah di kanan. Berkasnya disimpan
+// Logo kop laporan: logo yayasan (opsional) di kiri kop, logo sekolah di kanan — atau di
+// kiri kalau tanpa logo yayasan. Berkasnya disimpan
 // di bucket privat tanpa policy storage — browser tidak menyentuh storage langsung,
 // semua lewat /api/sekolah/logo. Berkas ini dipakai server maupun browser.
 

@@ -1,6 +1,6 @@
 import type { CSSProperties } from 'react'
 import { Banknote, TrendingUp } from 'lucide-react'
-import { Blok, BlokTeks, KepalaHalaman, KerangkaHalaman, LEBAR_NAMA, giliran } from './Blok'
+import { Blok, BlokTeks, KepalaHalaman, KerangkaHalaman, LEBAR_FILTER_PERIODE, LEBAR_NAMA, giliran } from './Blok'
 
 // Kerangka Pembayaran — meniru app/(dashboard)/pembayaran/page.tsx: kartu ringkasan
 // periode (tiga kartu) dan tabel transaksi. Ubah bersama halamannya.
@@ -12,8 +12,22 @@ const sLabel: CSSProperties = { fontSize: '1rem', fontWeight: 600, color: '#94A3
 
 export const SkeletonPembayaran = () => (
   <KerangkaHalaman label="Pembayaran">
-    <KepalaHalaman ikon={<Banknote size={30} color="#ffffff" />} judul="Pembayaran" subjudul="Rekam jejak seluruh transaksi pembayaran siswa" />
+    <KepalaHalaman ikon={<Banknote size={30} color="#ffffff" />} judul="Pembayaran" subjudul="Rekam jejak seluruh transaksi pembayaran siswa"
+      kanan={<Blok lebar={LEBAR_FILTER_PERIODE} tinggi={40} sudut={9} />} />
+    <IsiSkeletonPembayaran />
+  </KerangkaHalaman>
+)
 
+/**
+ * Isi di bawah judul, juga dipakai halamannya saat periode diganti — judul dan filternya
+ * tetap terpasang. `bulanTren` = label bulan dan pembandingnya di kartu Tren; null = kartu
+ * Rata-rata per bulan.
+ */
+export const IsiSkeletonPembayaran = ({ keterangan = 'bulan ini', bulanTren = ['Bulan ini', 'Bulan lalu'] }: {
+  keterangan?: string
+  bulanTren?:  [string, string] | null
+}) => (
+  <>
     {/* ── Ringkasan periode ── */}
     <div style={{ background: '#fff', borderRadius: 14, border: '1.5px solid #E2E8F0', borderLeft: '28px solid #1A2C4E', boxShadow: '0 1px 3px rgba(0,0,0,0.07)', padding: '1.25rem 1.5rem', marginBottom: '1.25rem' }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: '0.875rem', marginBottom: '1.25rem' }}>
@@ -22,7 +36,7 @@ export const SkeletonPembayaran = () => (
         </div>
         <div>
           <div style={{ fontWeight: 800, fontSize: '1rem', color: '#0F172A', lineHeight: 1.2 }}>Ringkasan periode ini</div>
-          <div style={{ fontSize: '0.8rem', color: '#94A3B8', fontWeight: 500, marginTop: 2 }}>Rekap nominal dan kondisi pembayaran bulan ini</div>
+          <div style={{ fontSize: '0.8rem', color: '#94A3B8', fontWeight: 500, marginTop: 2 }}>Rekap nominal dan kondisi pembayaran {keterangan}</div>
         </div>
       </div>
 
@@ -51,20 +65,25 @@ export const SkeletonPembayaran = () => (
           <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: '0.9rem', color: '#64748B', fontWeight: 600 }}>
             Sisa belum masuk: <BlokTeks lebar={96} ukuran="0.9rem" />
           </div>
+          <div style={{ fontSize: '0.75rem', color: '#94A3B8', fontWeight: 500, marginTop: '0.35rem' }}>
+            Posisi saat ini, tidak mengikuti filter
+          </div>
         </div>
 
         <div style={sKartu}>
-          <div style={{ marginBottom: '0.5rem' }}><span style={sLabel}>Tren bulanan</span></div>
-          <BlokTeks lebar={100} ukuran="1.85rem" tinggiBaris={1} style={{ marginBottom: '0.25rem' }} />
+          <div style={{ marginBottom: '0.5rem' }}><span style={sLabel}>{bulanTren ? 'Tren bulanan' : 'Rata-rata per bulan'}</span></div>
+          {bulanTren
+            ? <BlokTeks lebar={100} ukuran="1.85rem" tinggiBaris={1} style={{ marginBottom: '0.25rem' }} />
+            : <BlokTeks lebar={170} ukuran="1.65rem" tinggiBaris={1.1} style={{ marginBottom: '0.25rem' }} />}
           <BlokTeks lebar={160} ukuran="0.78rem" style={{ marginBottom: '0.875rem' }} />
           <div style={{ background: '#1A2C4E', borderRadius: 10, overflow: 'hidden' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0.6rem 0.875rem' }}>
-              <span style={{ fontSize: '0.8rem', fontWeight: 700, color: '#fff' }}>Bulan ini</span>
+              <span style={{ fontSize: '0.8rem', fontWeight: 700, color: '#fff' }}>{bulanTren?.[0] ?? 'Tertinggi'}</span>
               <BlokTeks gelap lebar={60} ukuran="0.8rem" />
             </div>
             <div style={{ height: 1, background: 'rgba(255,255,255,0.12)', margin: '0 0.875rem' }} />
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0.6rem 0.875rem' }}>
-              <span style={{ fontSize: '0.78rem', fontWeight: 500, color: 'rgba(255,255,255,0.55)' }}>Bulan lalu</span>
+              <span style={{ fontSize: '0.78rem', fontWeight: 500, color: 'rgba(255,255,255,0.55)' }}>{bulanTren?.[1] ?? 'Jumlah bulan'}</span>
               <BlokTeks gelap lebar={60} ukuran="0.78rem" />
             </div>
           </div>
@@ -123,5 +142,5 @@ export const SkeletonPembayaran = () => (
         </div>
       </div>
     </div>
-  </KerangkaHalaman>
+  </>
 )

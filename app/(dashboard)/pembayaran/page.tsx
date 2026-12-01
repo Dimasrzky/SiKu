@@ -8,11 +8,15 @@ import {
 } from 'lucide-react'
 import { supabase } from '@/lib/supabase'
 import { ambilPerPotong, ambilSemua } from '@/lib/ambilSemua'
-import { TA_PERIODE_SELECT, type PeriodeTahunAjaran } from '@/lib/komponenTagihan'
+import { periodeDariISO, periodeIndex, TA_PERIODE_SELECT } from '@/lib/komponenTagihan'
 import { muatRingkasanPeriode, RINGKASAN_PERIODE_KOSONG, type RingkasanPeriode } from '@/lib/ringkasanPeriode'
+import { bulanPembanding, labelRentangBulan, memuatHariIni, rentangBayar, ringkasBulanan } from '@/lib/periodePembayaran'
 import { bacaPilihanTersimpan, type UnitBayar } from '@/lib/rincianKomponen'
+import type { TahunAjaranLaporan } from '@/lib/useDataLaporan'
+import { useFilterPembayaran } from '@/lib/useFilterPembayaran'
+import { FilterPembayaran } from '@/components/pembayaran/FilterPembayaran'
 import { ModalDetailPembayaran } from '@/components/pembayaran/ModalDetailPembayaran'
-import { SkeletonPembayaran } from '@/components/skeleton/SkeletonPembayaran'
+import { IsiSkeletonPembayaran, SkeletonPembayaran } from '@/components/skeleton/SkeletonPembayaran'
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -120,8 +124,27 @@ function susunRiwayat(
   })
 }
 
-/** Awal bulan menurut jam browser (WIB untuk sekolah) — sama dengan ekspor transaksi Laporan */
-const awalBulan = (bulan: number, tahun: number) => new Date(tahun, bulan - 1, 1).toISOString()
+/** Yang tidak mengikuti filter periode */
+interface DataTetap {
+  /** Tahun ajaran aktif lebih dulu, lalu arsip */
+  daftarTA:  TahunAjaranLaporan[]
+  idAktif:   string | null
+  /** Tagihan bulan berjalan — daftar kelas di pilihan filter */
+  tagihan:   TagihanRow[]
+  verif:     VerifikasiMenungguRow[]
+  /** Seluruh tahun ajaran aktif — dasar kartu Tingkat Pelunasan */
+  ringkasan: RingkasanPeriode
+  gagal:     boolean
+}
+
+/** Pembayaran satu periode. `kunci` menandai periode asalnya: hasil periode lain diabaikan */
+interface MuatanPeriode {
+  kunci:      string
+  gagal:      boolean
+  riwayat:    RiwayatBayar[]
+  /** Uang yang masuk pada bulan pembanding kartu Tren */
+  pembanding: number
+}
 
 interface VerifikasiMenungguRow {
   id:               string
@@ -207,6 +230,23 @@ function SelectArrow() {
   )
 }
 
+/** Kotak navy dua baris di kartu ketiga; baris bawah lebih redup */
+function KotakDuaBaris({ atas, bawah }: { atas: { label: string; nilai: string }; bawah: { label: string; nilai: string } }) {
+  return (
+    <div style={{ background:'#1A2C4E', borderRadius:10, overflow:'hidden' }}>
+      <div style={{ display:'flex', justifyContent:'space-between', alignItems:'center', gap:'0.5rem', padding:'0.6rem 0.875rem' }}>
+        <span style={{ fontSize:'0.8rem', fontWeight:700, color:'#fff' }}>{atas.label}</span>
+        <span style={{ fontSize:'0.8rem', fontWeight:700, color:'#fff', whiteSpace:'nowrap' }}>{atas.nilai}</span>
+      </div>
+      <div style={{ height:1, background:'rgba(255,255,255,0.12)', margin:'0 0.875rem' }} />
+      <div style={{ display:'flex', justifyContent:'space-between', alignItems:'center', gap:'0.5rem', padding:'0.6rem 0.875rem' }}>
+        <span style={{ fontSize:'0.78rem', fontWeight:500, color:'rgba(255,255,255,0.55)' }}>{bawah.label}</span>
+        <span style={{ fontSize:'0.78rem', fontWeight:600, color:'rgba(255,255,255,0.55)', whiteSpace:'nowrap' }}>{bawah.nilai}</span>
+      </div>
+    </div>
+  )
+}
+
 // ── Page ──────────────────────────────────────────────────────────────────────
 
 // useSearchParams wajib berada di bawah batas Suspense, kalau tidak build gagal
@@ -219,26 +259,24 @@ export default function PembayaranPage() {
   )
 }
 
+// Nilai tetap supaya hook di bawah tidak menghitung ulang setiap render
+const TANPA_TA: TahunAjaranLaporan[] = []
+const TANPA_RIWAYAT: RiwayatBayar[]  = []
+
 function PembayaranContent() {
   const router  = useRouter()
-  // Terisi = riwayat satu siswa saja, semua bulan; kosong = riwayat bulan ini semua siswa
+  // Terisi = riwayat satu siswa saja, semua bulan; kosong = riwayat periode terpilih semua siswa
   const siswaId = useSearchParams().get('siswa_id') ?? ''
 
-  const now = new Date()
+  const [sekarang] = useState(() => new Date())
 
   const [sekolahId,      setSekolahId]      = useState('')
-  const [bulan,          ]          = useState(now.getMonth() + 1)
-  const [tahun,          ]          = useState(now.getFullYear())
-  const [tagihan,        setTagihan]        = useState<TagihanRow[]>([])
-  // Uang yang masuk bulan ini menurut tanggal bayarnya — riwayat transaksi halaman ini
-  const [riwayat,        setRiwayat]        = useState<RiwayatBayar[]>([])
+  // Tidak mengikuti filter periode; null = masih dimuat
+  const [dataTetap,      setDataTetap]      = useState<DataTetap | null>(null)
+  // Pembayaran pada periode terpilih menurut tanggal bayarnya — riwayat transaksi halaman ini
+  const [muatan,         setMuatan]         = useState<MuatanPeriode | null>(null)
   const [riwayatSiswa,   setRiwayatSiswa]   = useState<RiwayatSiswa | null>(null)
-  const [verifMenunggu,  setVerifMenunggu]  = useState<VerifikasiMenungguRow[]>([])
   const [muatUlang,      setMuatUlang]      = useState(0)
-  const [lastMonthTotal, setLastMonthTotal] = useState(0)
-  // Seluruh periode (tunggakan sebelumnya + bulan ini) — dasar kartu Tingkat Pelunasan
-  const [ringkasanPeriode, setRingkasanPeriode] = useState<RingkasanPeriode>(RINGKASAN_PERIODE_KOSONG)
-  const [loading,        setLoading]        = useState(true)
   const [search,         setSearch]         = useState('')
   const [filterKelas,    setFilterKelas]    = useState('semua')
   const [filterMetode,   setFilterMetode]   = useState('semua')
@@ -253,7 +291,7 @@ function PembayaranContent() {
   const [jumlahBayar,  setJumlahBayar]  = useState('')
   const [metodeBayar,  setMetodeBayar]  = useState('tunai')
   // Tanggal lokal, bukan UTC — toISOString() memberi tanggal kemarin sebelum pukul 07.00 WIB
-  const [tanggalBayar, setTanggalBayar] = useState(now.toLocaleDateString('en-CA'))
+  const [tanggalBayar, setTanggalBayar] = useState(sekarang.toLocaleDateString('en-CA'))
   const [keterangan,   setKeterangan]   = useState('')
   const [saving,       setSaving]       = useState(false)
   const [saveError,    setSaveError]    = useState('')
@@ -274,26 +312,21 @@ function PembayaranContent() {
 
   // ── Load data ─────────────────────────────────────────────────────────────
 
+  // Yang tidak mengikuti filter: tahun ajaran, kelas, bukti menunggu, Tingkat Pelunasan
   useEffect(() => {
     if (!sekolahId) return
-    let cancelled = false
+    let batal = false
+    const bulan = sekarang.getMonth() + 1
+    const tahun = sekarang.getFullYear()
 
-    const load = async () => {
-      setLoading(true)
-
-      // Ringkasan periode berjalan bersamaan dengan pemuatan data bulan ini
-      const ringkasanPromise = (async () => {
-        const { data: ta } = await supabase
-          .from('tahun_ajaran').select(TA_PERIODE_SELECT).eq('sekolah_id', sekolahId).eq('is_aktif', true).maybeSingle()
-        return muatRingkasanPeriode(sekolahId, (ta ?? null) as PeriodeTahunAjaran | null, bulan, tahun)
-      })()
-
-      const lastBulan = bulan === 1 ? 12 : bulan - 1
-      const lastTahun = bulan === 1 ? tahun - 1 : tahun
-      const awalIni   = awalBulan(bulan, tahun)
-      const awalDepan = awalBulan(bulan === 12 ? 1 : bulan + 1, bulan === 12 ? tahun + 1 : tahun)
-
-      const [{ data: tagihanData }, { data: verifData }, masukRes, laluRes] = await Promise.all([
+    const muat = async () => {
+      const [taRes, tagihanRes, verifRes] = await Promise.all([
+        supabase
+          .from('tahun_ajaran')
+          .select(`id, nama, is_aktif, ${TA_PERIODE_SELECT}`)
+          .eq('sekolah_id', sekolahId)
+          .order('tanggal_mulai', { ascending: false })
+          .limit(50),
         supabase
           .from('tagihan')
           .select(SELECT_TAGIHAN)
@@ -310,71 +343,113 @@ function PembayaranContent() {
           .eq('status', 'menunggu')
           .order('created_at', { ascending: false })
           .limit(200),
-        // Riwayat = uang yang masuk bulan ini menurut tanggal bayarnya, untuk tagihan bulan
-        // apa pun. Dulu yang tampil hanya pembayaran tagihan bulan ini, sehingga cicilan
-        // tunggakan Agustus yang dibayar Oktober hilang begitu buktinya diverifikasi.
-        ambilSemua<PembayaranRecord>((dari, sampai) => supabase
-          .from('pembayaran')
-          .select(SELECT_PEMBAYARAN)
-          .eq('sekolah_id', sekolahId)
-          .gte('tanggal_bayar', awalIni)
-          .lt('tanggal_bayar', awalDepan)
-          .order('id')
-          .range(dari, sampai)),
-        // Pembanding tren: uang yang masuk bulan lalu, dengan cara hitung yang sama
-        ambilSemua<{ jumlah: number }>((dari, sampai) => supabase
-          .from('pembayaran')
-          .select('id, jumlah')
-          .eq('sekolah_id', sekolahId)
-          .gte('tanggal_bayar', awalBulan(lastBulan, lastTahun))
-          .lt('tanggal_bayar', awalIni)
-          .order('id')
-          .range(dari, sampai)),
       ])
+      if (batal) return
 
-      if (cancelled) return
-      const tagihanList = (tagihanData ?? []) as unknown as TagihanRow[]
-      const verifList   = (verifData ?? []) as unknown as VerifikasiMenungguRow[]
-      const masuk       = masukRes.data
+      const semuaTA = (taRes.data ?? []) as unknown as (TahunAjaranLaporan & { is_aktif: boolean })[]
+      const aktif   = semuaTA.find(ta => ta.is_aktif) ?? null
+      const ringkasan = await muatRingkasanPeriode(sekolahId, aktif, bulan, tahun)
+      if (batal) return
 
-      // Tagihan pembayaran-pembayaran itu: yang bulan ini sudah termuat, sisanya dibaca
-      const tagihanPer = new Map(tagihanList.map(t => [t.id, t]))
-      const idTagihan  = [...new Set(masuk.map(p => p.tagihan_id))]
-      const [lainRes, semuaBayarRes] = await Promise.all([
-        ambilPerPotong<TagihanRow>(idTagihan.filter(id => !tagihanPer.has(id)), (ids, dari, sampai) => supabase
+      setDataTetap({
+        // Tahun ajaran yang belum dimulai belum punya pembayaran menurut tanggalnya
+        daftarTA: [
+          ...(aktif ? [aktif] : []),
+          ...semuaTA.filter(ta => !ta.is_aktif && periodeDariISO(ta.tanggal_mulai) <= periodeIndex(bulan, tahun)),
+        ],
+        idAktif: aktif?.id ?? null,
+        tagihan: (tagihanRes.data ?? []) as unknown as TagihanRow[],
+        verif:   (verifRes.data ?? []) as unknown as VerifikasiMenungguRow[],
+        ringkasan,
+        gagal:   !!(taRes.error ?? tagihanRes.error ?? verifRes.error) || ringkasan.gagal,
+      })
+    }
+
+    muat()
+    return () => { batal = true }
+  }, [sekolahId, sekarang, muatUlang])
+
+  const filter = useFilterPembayaran(dataTetap?.daftarTA ?? TANPA_TA, sekarang, siswaId !== '')
+  const { periode } = filter
+
+  const { dari, sebelum } = rentangBayar(periode)
+  const pembanding        = bulanPembanding(periode)
+  const dariBanding       = pembanding ? rentangBayar(pembanding).dari : null
+  const siap              = dataTetap !== null
+  const kunciPeriode      = `${sekolahId}|${dari}|${sebelum}|${muatUlang}`
+
+  // Riwayat = uang yang masuk pada periode itu menurut tanggal bayarnya, untuk tagihan bulan
+  // apa pun. Dulu yang tampil hanya pembayaran tagihan bulan ini, sehingga cicilan
+  // tunggakan Agustus yang dibayar Oktober hilang begitu buktinya diverifikasi.
+  useEffect(() => {
+    // Tahun ajarannya menentukan periode, jadi ditunggu dulu
+    if (!sekolahId || !siap) return
+    let batal = false
+
+    const muat = async () => {
+      const [masukRes, bandingRes] = await Promise.all([
+        ambilSemua<PembayaranRecord>((awal, akhir) => {
+          let q = supabase.from('pembayaran').select(SELECT_PEMBAYARAN).eq('sekolah_id', sekolahId)
+          if (dari)    q = q.gte('tanggal_bayar', dari)
+          if (sebelum) q = q.lt('tanggal_bayar', sebelum)
+          return q.order('id').range(awal, akhir)
+        }),
+        // Pembanding tren: uang yang masuk bulan sebelumnya, dengan cara hitung yang sama
+        dariBanding && dari
+          ? ambilSemua<{ jumlah: number }>((awal, akhir) => supabase
+              .from('pembayaran')
+              .select('id, jumlah')
+              .eq('sekolah_id', sekolahId)
+              .gte('tanggal_bayar', dariBanding)
+              .lt('tanggal_bayar', dari)
+              .order('id')
+              .range(awal, akhir))
+          : { data: [], error: null },
+      ])
+      if (batal) return
+
+      const masuk     = masukRes.data
+      const idTagihan = [...new Set(masuk.map(p => p.tagihan_id))]
+      const [tagihanRes, semuaBayarRes] = await Promise.all([
+        ambilPerPotong<TagihanRow>(idTagihan, (ids, awal, akhir) => supabase
           .from('tagihan')
           .select(SELECT_TAGIHAN)
           .in('id', ids)
           .order('id')
-          .range(dari, sampai)),
+          .range(awal, akhir)),
         // Seluruh pembayaran tagihan itu, juga yang masuk bulan lain — untuk "Pembayaran ke-"
         // dan apakah pembayaran ini yang melunasinya
-        ambilPerPotong<BayarTagihan>(idTagihan, (ids, dari, sampai) => supabase
+        ambilPerPotong<BayarTagihan>(idTagihan, (ids, awal, akhir) => supabase
           .from('pembayaran')
           .select('id, tagihan_id, jumlah, tanggal_bayar')
           .in('tagihan_id', ids)
           .order('id')
-          .range(dari, sampai)),
+          .range(awal, akhir)),
       ])
-      if (cancelled) return
-      for (const t of lainRes.data) tagihanPer.set(t.id, t)
+      if (batal) return
 
-      const riwayatList = susunRiwayat(masuk, tagihanPer, semuaBayarRes.data)
-
-      const ringkasan = await ringkasanPromise
-
-      if (cancelled) return
-      setTagihan(tagihanList)
-      setRiwayat(riwayatList)
-      setVerifMenunggu(verifList)
-      setLastMonthTotal(laluRes.data.reduce((s, p) => s + p.jumlah, 0))
-      setRingkasanPeriode(ringkasan)
-      setLoading(false)
+      // Lengkap atau gagal: total dari data yang terpotong terbaca sebagai angka yang benar
+      const gagal = !!(masukRes.error ?? bandingRes.error ?? tagihanRes.error ?? semuaBayarRes.error)
+      setMuatan({
+        kunci: kunciPeriode, gagal,
+        riwayat:    gagal ? [] : susunRiwayat(masuk, new Map(tagihanRes.data.map(t => [t.id, t])), semuaBayarRes.data),
+        pembanding: bandingRes.data.reduce((s, p) => s + p.jumlah, 0),
+      })
     }
 
-    load()
-    return () => { cancelled = true }
-  }, [sekolahId, bulan, tahun, muatUlang])
+    muat()
+    return () => { batal = true }
+  }, [sekolahId, siap, dari, sebelum, dariBanding, kunciPeriode])
+
+  // Hasil periode sebelumnya diabaikan selama periode yang sekarang masih dimuat
+  const isiPeriode = muatan?.kunci === kunciPeriode ? muatan : null
+  const riwayat    = isiPeriode?.riwayat ?? TANPA_RIWAYAT
+
+  const cobaLagi = () => {
+    setDataTetap(null)
+    setMuatan(null)
+    setMuatUlang(n => n + 1)
+  }
 
   // Seluruh riwayat satu siswa — lewat tagihannya, bukan bulan ini saja: tautannya
   // bertuliskan "Lihat semua"
@@ -424,8 +499,10 @@ function PembayaranContent() {
   const { displayRows, kelasList } = useMemo(() => {
     const rows: DisplayRow[] = []
 
-    // Baris menunggu verifikasi (bukti transfer dari orang tua, belum diproses admin) — tampil paling atas
-    for (const v of verifMenunggu) {
+    // Baris menunggu verifikasi (bukti transfer dari orang tua, belum diproses admin) — tampil paling atas,
+    // di periode yang memuat hari ini. Bukan pemasukan, jadi tidak dihitung di kartu mana pun.
+    const bukti = siswaId || memuatHariIni(periode, sekarang) ? dataTetap?.verif ?? [] : []
+    for (const v of bukti) {
       if (siswaId && v.siswa?.id !== siswaId) continue
       const kelas   = v.siswa?.kelas
       const pilihan = bacaPilihanTersimpan(v.pilihan)
@@ -461,7 +538,7 @@ function PembayaranContent() {
       })
     }
 
-    // Satu baris per transaksi, terbaru dulu: yang masuk bulan ini, atau semua milik satu siswa
+    // Satu baris per transaksi, terbaru dulu: yang masuk pada periode itu, atau semua milik satu siswa
     const terbaruDulu = [...(siswaId ? dataSiswa?.riwayat ?? [] : riwayat)]
       .sort((a, b) => b.pembayaran.tanggal_bayar.localeCompare(a.pembayaran.tanggal_bayar))
     for (const { pembayaran: p, tagihan: t, ke, terakhir, paidTotal, count } of terbaruDulu) {
@@ -493,9 +570,9 @@ function PembayaranContent() {
 
     // Kelas dari tagihan bulan ini dan dari setiap baris riwayat
     const semuaKelas = [
-      ...tagihan.map(t => t.siswa?.kelas),
+      ...(dataTetap?.tagihan ?? []).map(t => t.siswa?.kelas),
       ...riwayat.map(r => r.tagihan.siswa?.kelas),
-      ...verifMenunggu.map(v => v.siswa?.kelas),
+      ...(dataTetap?.verif ?? []).map(v => v.siswa?.kelas),
     ].filter((k): k is NonNullable<typeof k> => !!k)
     const kelasList = Array.from(new Map(semuaKelas.map(k => [k.id, k])).values())
       .sort((a, b) =>
@@ -504,30 +581,47 @@ function PembayaranContent() {
       )
 
     return { displayRows: rows, kelasList }
-  }, [tagihan, riwayat, verifMenunggu, siswaId, dataSiswa])
+  }, [dataTetap, riwayat, siswaId, dataSiswa, periode, sekarang])
+
+  // Kelas yang dipilih di periode lain bisa tidak ada di sini; tanpa ini tabelnya kosong
+  // karena pilihan yang tidak terlihat
+  const kelasDipilih = kelasList.some(k => k.id === filterKelas) ? filterKelas : 'semua'
 
   // ── Stats ─────────────────────────────────────────────────────────────────
 
   const stats = useMemo(() => {
-    // Tingkat pelunasan dan sisanya memakai seluruh periode — tunggakan bulan-bulan
-    // sebelumnya digabung dengan tagihan bulan ini sejak terbit — hitungan yang sama
-    // dengan card "Total tagihan periode ini" di Tagihan Aktif (lib/ringkasanPeriode).
-    // Persen = uang masuk ÷ nilai tagihan.
-    const pctLunas      = ringkasanPeriode.total > 0 ? Math.round(ringkasanPeriode.masuk / ringkasanPeriode.total * 100) : 0
-    const sisBelumMasuk = Math.max(0, ringkasanPeriode.total - ringkasanPeriode.masuk)
-    // Pemasukan = uang yang masuk bulan ini, tagihan bulan apa pun — sama dengan isi tabel
+    // Tingkat pelunasan dan sisanya tidak mengikuti filter: seluruh tahun ajaran aktif —
+    // tunggakan bulan-bulan sebelumnya digabung dengan tagihan bulan ini sejak terbit —
+    // hitungan yang sama dengan card "Total tagihan periode ini" di Tagihan Aktif
+    // (lib/ringkasanPeriode). Persen = uang masuk ÷ nilai tagihan.
+    const { total, masuk } = dataTetap?.ringkasan ?? RINGKASAN_PERIODE_KOSONG
+    const pctLunas      = total > 0 ? Math.round(masuk / total * 100) : 0
+    const sisBelumMasuk = Math.max(0, total - masuk)
+    // Pemasukan = uang yang masuk pada periode itu, tagihan bulan apa pun — sama dengan isi tabel
     const pembayaran    = riwayat.map(r => r.pembayaran)
-    const gatewayTotal  = pembayaran.filter(p => ['qris','va','transfer'].includes(p.metode)).reduce((s,p) => s + p.jumlah, 0)
-    const manualTotal   = pembayaran.filter(p => p.metode === 'tunai').reduce((s,p) => s + p.jumlah, 0)
+    const gateway       = pembayaran.filter(p => ['qris','va','transfer'].includes(p.metode))
+    const manual        = pembayaran.filter(p => p.metode === 'tunai')
+    const gatewayTotal  = gateway.reduce((s,p) => s + p.jumlah, 0)
+    const manualTotal   = manual.reduce((s,p) => s + p.jumlah, 0)
     const totalPemasukan = gatewayTotal + manualTotal
-    const trendPct = lastMonthTotal > 0
-      ? Math.round(((totalPemasukan - lastMonthTotal) / lastMonthTotal) * 100)
+    const nilaiBanding  = isiPeriode?.pembanding ?? 0
+    const trendPct = nilaiBanding > 0
+      ? Math.round(((totalPemasukan - nilaiBanding) / nilaiBanding) * 100)
       : totalPemasukan > 0 ? 100 : 0
     const trendUp = trendPct >= 0
-    const lastBulan = bulan === 1 ? 12 : bulan - 1
-    const lastTahun = bulan === 1 ? tahun - 1 : tahun
-    return { pctLunas, gatewayTotal, manualTotal, totalPemasukan, sisBelumMasuk, trendPct, trendUp, lastBulan, lastTahun }
-  }, [riwayat, lastMonthTotal, ringkasanPeriode, bulan, tahun])
+    return {
+      pctLunas, gatewayTotal, manualTotal, totalPemasukan, sisBelumMasuk, trendPct, trendUp, nilaiBanding,
+      bulanan: ringkasBulanan([...gateway, ...manual], periode, sekarang),
+    }
+  }, [riwayat, isiPeriode, dataTetap, periode, sekarang])
+
+  // Di periode bawaan kalimatnya tetap "bulan ini" dan "bulan lalu"
+  const keteranganPeriode = filter.bawaan ? 'bulan ini' : periode.keterangan
+  const namaPembanding    = filter.bawaan ? 'bulan lalu' : pembanding?.label ?? ''
+  // Label kartu Tren, juga dipakai kerangkanya; null = kartu Rata-rata per bulan
+  const bulanTren: [string, string] | null = !pembanding ? null
+    : filter.bawaan ? [`Bulan ini (${periode.label.split(' ')[0]})`, `Bulan lalu (${pembanding.label.split(' ')[0]})`]
+    : [periode.label, pembanding.label]
 
   // ── Filter ────────────────────────────────────────────────────────────────
 
@@ -536,14 +630,14 @@ function PembayaranContent() {
       if (filterMetode !== 'semua' && row.metode !== filterMetode) return false
       // Riwayat satu siswa: pilihan kelas dan kotak cari tidak tampil, jadi tidak menyaring
       if (siswaId) return true
-      if (filterKelas !== 'semua' && row.kelas_id !== filterKelas) return false
+      if (kelasDipilih !== 'semua' && row.kelas_id !== kelasDipilih) return false
       if (search) {
         const q = search.toLowerCase()
         if (!row.siswa_nama.toLowerCase().includes(q) && !(row.siswa_nis ?? '').toLowerCase().includes(q)) return false
       }
       return true
     })
-  }, [displayRows, filterKelas, filterMetode, search, siswaId])
+  }, [displayRows, kelasDipilih, filterMetode, search, siswaId])
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE))
   const safePage   = Math.min(currentPage, totalPages)
@@ -590,17 +684,20 @@ function PembayaranContent() {
 
   // ── Render ────────────────────────────────────────────────────────────────
 
-  if (loading || (siswaId && !dataSiswa)) return <SkeletonPembayaran />
+  if (!dataTetap || (siswaId && !dataSiswa)) return <SkeletonPembayaran />
 
   // Uang bisa masuk untuk tunggakan sebelum tagihan bulan ini terbit. Riwayat satu siswa
-  // tetap tampil tanpa data bulan ini, supaya tombol kembalinya selalu ada.
-  const hasData = tagihan.length > 0 || displayRows.length > 0 || siswaId !== ''
+  // tetap tampil tanpa data bulan ini, supaya tombol kembalinya selalu ada. Periode lain
+  // yang kosong cukup disebut di tabelnya.
+  const hasData = dataTetap.tagihan.length > 0 || displayRows.length > 0 || siswaId !== '' || !filter.bawaan
+  const gagal   = dataTetap.gagal || isiPeriode?.gagal === true
 
   // Gagal memuat menggantikan seluruh tabel: bukti yang menunggu saja, tanpa pembayarannya,
   // terbaca seolah siswa ini belum pernah membayar
   const gagalSiswa  = dataSiswa?.gagal === true
   const pesanKosong = gagalSiswa ? 'Riwayat siswa ini gagal dimuat. Muat ulang halaman untuk mencoba lagi.'
-    : !dataSiswa || displayRows.length > 0 ? 'Tidak ada data yang sesuai filter.'
+    : displayRows.length > 0 ? 'Tidak ada data yang sesuai filter.'
+    : !dataSiswa ? `Belum ada pembayaran${periode.bulan ? ` pada ${periode.keterangan}` : ''}.`
     : dataSiswa.nama === null ? 'Siswa tidak ditemukan.'
     : `Belum ada pembayaran dari ${dataSiswa.nama}.`
 
@@ -610,7 +707,8 @@ function PembayaranContent() {
       {/* ── Header ─────────────────────────────────────────────────────────── */}
       <div style={{ marginBottom: '1.5rem' }}>
         <div style={{ display:'flex', alignItems:'center', justifyContent:'space-between', flexWrap:'wrap', gap:'0.75rem' }}>
-          <div style={{ display:'flex', alignItems:'center', gap:'1rem' }}>
+          {/* Judul yang mengalah saat filternya melebar, sama dengan HeaderLaporan */}
+          <div style={{ display:'flex', alignItems:'center', gap:'1rem', flex:'1 1 340px', minWidth:0 }}>
             <div style={{ width:60, height:60, background:'#1A2C4E', borderRadius:14, display:'flex', alignItems:'center', justifyContent:'center', flexShrink:0, boxShadow:'2px 3px 10px rgba(18, 47, 102, 0.54)' }}>
               <Banknote size={30} color="#ffffff" />
             </div>
@@ -623,11 +721,37 @@ function PembayaranContent() {
               </p>
             </div>
           </div>
+          {/* Riwayat satu siswa selalu semua bulan. Tanpa data tahun ajaran, pilihannya tidak lengkap. */}
+          {!siswaId && !dataTetap.gagal && (
+            <div style={{ display:'flex', justifyContent:'flex-end', marginLeft:'auto' }}>
+              <FilterPembayaran filter={filter} idAktif={dataTetap.idAktif} saatGanti={() => setCurrentPage(1)} />
+            </div>
+          )}
         </div>
       </div>
 
       {/* ── Main content ───────────────────────────────────────────────────── */}
-      {!hasData ? (
+      {gagal ? (
+
+        <div role="alert" style={{ background:'#fff', borderRadius:14, border:'1.5px solid #E2E8F0', borderLeft:'28px solid #1A2C4E', padding:'4rem 2rem', display:'flex', flexDirection:'column', alignItems:'center', gap:'1rem', textAlign:'center', boxShadow:'0 1px 3px rgba(0,0,0,0.07)' }}>
+          <div>
+            <div style={{ fontWeight:700, fontSize:'1.05rem', color:'#0F172A', marginBottom:4 }}>Data pembayaran gagal dimuat</div>
+            <div style={{ fontSize:'0.875rem', color:'#64748B', fontWeight:500 }}>Periksa koneksi internet, lalu coba lagi.</div>
+          </div>
+          <button type="button" onClick={cobaLagi} className="fp-tekan"
+            style={{ background:'#1A2C4E', color:'#fff', border:'none', borderRadius:8, padding:'0.55rem 1.1rem', fontSize:'0.82rem', fontWeight:700, cursor:'pointer', fontFamily:'inherit' }}>
+            Coba lagi
+          </button>
+        </div>
+
+      ) : !isiPeriode ? (
+
+        <div aria-busy="true">
+          <span role="status" className="skeleton-sr">Memuat pembayaran…</span>
+          <IsiSkeletonPembayaran keterangan={keteranganPeriode} bulanTren={bulanTren} />
+        </div>
+
+      ) : !hasData ? (
 
         /* ── Empty state ───────────────────────────────────────────────────── */
         <div style={{ background:'#fff', borderRadius:14, border:'1.5px solid #E2E8F0', borderLeft:'28px solid #1A2C4E', padding:'4rem 2rem', display:'flex', flexDirection:'column', alignItems:'center', justifyContent:'center', gap:'0.875rem', minHeight:260, boxShadow:'0 1px 3px rgba(0,0,0,0.07)' }}>
@@ -639,7 +763,7 @@ function PembayaranContent() {
               Belum ada ringkasan periode ini
             </div>
             <div style={{ fontSize:'0.875rem', color:'#94A3B8', fontWeight:500 }}>
-              Rekap nominal dan kondisi pembayaran {BULAN_NAMES[bulan]} {tahun}
+              Rekap nominal dan kondisi pembayaran {periode.keterangan}
             </div>
           </div>
         </div>
@@ -656,7 +780,7 @@ function PembayaranContent() {
               </div>
               <div>
                 <div style={{ fontWeight:800, fontSize:'1rem', color:'#0F172A', lineHeight:1.2 }}>Ringkasan periode ini</div>
-                <div style={{ fontSize:'0.8rem', color:'#94A3B8', fontWeight:500, marginTop:2 }}>Rekap nominal dan kondisi pembayaran bulan ini</div>
+                <div style={{ fontSize:'0.8rem', color:'#94A3B8', fontWeight:500, marginTop:2 }}>Rekap nominal dan kondisi pembayaran {keteranganPeriode}</div>
               </div>
             </div>
 
@@ -699,31 +823,49 @@ function PembayaranContent() {
               <div style={{ fontSize:'0.9rem', color:'#64748B', fontWeight:600 }}>
                 Sisa belum masuk: {formatRp(stats.sisBelumMasuk)}
               </div>
+              <div style={{ fontSize:'0.75rem', color:'#94A3B8', fontWeight:500, marginTop:'0.35rem' }}>
+                Posisi saat ini, tidak mengikuti filter
+              </div>
             </div>
 
-            {/* Tren Bulanan */}
-            <div style={{ background:'#fff', borderRadius:12, padding:'1.25rem', border:'1px solid #F1F5F9', boxShadow:'0 2px 10px #3244736e' }}>
-              <div style={{ marginBottom:'0.5rem' }}>
-                <span style={{ fontSize:'1rem', fontWeight:600, color:'#94A3B8' }}>Tren bulanan</span>
-              </div>
-              <div style={{ fontSize:'1.85rem', fontWeight:800, color: stats.trendUp ? '#16A34A' : '#DC2626', lineHeight:1, marginBottom:'0.25rem' }}>
-                {stats.trendUp ? '↗' : '↘'} {Math.abs(stats.trendPct)}%
-              </div>
-              <div style={{ fontSize:'0.78rem', color:'#64748B', fontWeight:500, marginBottom:'0.875rem' }}>
-                Lebih {stats.trendUp ? 'tinggi' : 'rendah'} dari bulan lalu
-              </div>
-              <div style={{ background:'#1A2C4E', borderRadius:10, overflow:'hidden' }}>
-                <div style={{ display:'flex', justifyContent:'space-between', alignItems:'center', padding:'0.6rem 0.875rem' }}>
-                  <span style={{ fontSize:'0.8rem', fontWeight:700, color:'#fff' }}>Bulan ini ({BULAN_NAMES[bulan]})</span>
-                  <span style={{ fontSize:'0.8rem', fontWeight:700, color:'#fff' }}>{formatRpShort(stats.totalPemasukan)}</span>
+            {/* Satu bulan: dibanding bulan sebelumnya. Lebih panjang: rata-rata per bulan. */}
+            {bulanTren ? (
+              <div style={{ background:'#fff', borderRadius:12, padding:'1.25rem', border:'1px solid #F1F5F9', boxShadow:'0 2px 10px #3244736e' }}>
+                <div style={{ marginBottom:'0.5rem' }}>
+                  <span style={{ fontSize:'1rem', fontWeight:600, color:'#94A3B8' }}>Tren bulanan</span>
                 </div>
-                <div style={{ height:1, background:'rgba(255,255,255,0.12)', margin:'0 0.875rem' }} />
-                <div style={{ display:'flex', justifyContent:'space-between', alignItems:'center', padding:'0.6rem 0.875rem' }}>
-                  <span style={{ fontSize:'0.78rem', fontWeight:500, color:'rgba(255,255,255,0.55)' }}>Bulan lalu ({BULAN_NAMES[stats.lastBulan]})</span>
-                  <span style={{ fontSize:'0.78rem', fontWeight:600, color:'rgba(255,255,255,0.55)' }}>{formatRpShort(lastMonthTotal)}</span>
+                <div style={{ fontSize:'1.85rem', fontWeight:800, color: stats.trendUp ? '#16A34A' : '#DC2626', lineHeight:1, marginBottom:'0.25rem' }}>
+                  {stats.trendUp ? '↗' : '↘'} {Math.abs(stats.trendPct)}%
                 </div>
+                <div style={{ fontSize:'0.78rem', color:'#64748B', fontWeight:500, marginBottom:'0.875rem' }}>
+                  Lebih {stats.trendUp ? 'tinggi' : 'rendah'} dari {namaPembanding}
+                </div>
+                <KotakDuaBaris
+                  atas={{ label: bulanTren[0], nilai: formatRpShort(stats.totalPemasukan) }}
+                  bawah={{ label: bulanTren[1], nilai: formatRpShort(stats.nilaiBanding) }}
+                />
               </div>
-            </div>
+            ) : (
+              <div style={{ background:'#fff', borderRadius:12, padding:'1.25rem', border:'1px solid #F1F5F9', boxShadow:'0 2px 10px #3244736e' }}>
+                <div style={{ marginBottom:'0.5rem' }}>
+                  <span style={{ fontSize:'1rem', fontWeight:600, color:'#94A3B8' }}>Rata-rata per bulan</span>
+                </div>
+                <div style={{ fontSize:'1.65rem', fontWeight:800, color:'#0F172A', lineHeight:1.1, marginBottom:'0.25rem' }}>
+                  {formatRp(stats.bulanan.rataRata)}
+                </div>
+                <div style={{ fontSize:'0.78rem', color:'#64748B', fontWeight:500, marginBottom:'0.875rem' }}>
+                  {stats.bulanan.awal && stats.bulanan.akhir
+                    ? labelRentangBulan(stats.bulanan.awal, stats.bulanan.akhir)
+                    : 'Belum ada bulan yang dihitung'}
+                </div>
+                <KotakDuaBaris
+                  atas={stats.bulanan.tertinggi
+                    ? { label: `Tertinggi (${BULAN_NAMES[stats.bulanan.tertinggi.bulan]} ${stats.bulanan.tertinggi.tahun})`, nilai: formatRpShort(stats.bulanan.tertinggi.jumlah) }
+                    : { label: 'Tertinggi', nilai: '-' }}
+                  bawah={{ label: 'Jumlah bulan', nilai: `${stats.bulanan.jumlahBulan} bulan` }}
+                />
+              </div>
+            )}
             </div>{/* end stat grid */}
           </div>{/* end wrapper card */}
 
@@ -734,7 +876,7 @@ function PembayaranContent() {
             <div style={{ display:'flex', gap:'0.6rem', padding:'0.875rem 1rem', borderBottom:'1px solid #F1F5F9', flexWrap:'wrap', alignItems:'center' }}>
               {!dataSiswa && (
                 <div style={{ position:'relative' }}>
-                  <select value={filterKelas} onChange={e => { setFilterKelas(e.target.value); setCurrentPage(1) }}
+                  <select value={kelasDipilih} onChange={e => { setFilterKelas(e.target.value); setCurrentPage(1) }}
                     style={{ appearance:'none', background:'#ffffff', border:'1.5px solid #E2E8F0', borderRadius:8, padding:'0.45rem 2rem 0.45rem 0.75rem', fontSize:'0.82rem', fontWeight:600, color:'#0F172A', cursor:'pointer', minWidth:130 }}>
                     <option value="semua">Semua kelas</option>
                     {kelasList.map(k => <option key={k.id} value={k.id}>{k.nama}</option>)}
@@ -945,7 +1087,7 @@ function PembayaranContent() {
             <div style={{ background:'#1A2C4E', padding:'1.1rem 1.4rem', display:'flex', alignItems:'center', justifyContent:'space-between' }}>
               <div>
                 <div style={{ color:'#fff', fontWeight:800, fontSize:'1rem' }}>Catat Pembayaran</div>
-                <div style={{ color:'rgba(255,255,255,0.55)', fontSize:'0.78rem', marginTop:1 }}>{BULAN_NAMES[bulan]} {tahun}</div>
+                <div style={{ color:'rgba(255,255,255,0.55)', fontSize:'0.78rem', marginTop:1 }}>{modal.bulan_tagihan ?? ''}</div>
               </div>
               <button onClick={closeModal} style={{ background:'rgba(255,255,255,0.1)', border:'none', borderRadius:8, width:32, height:32, display:'flex', alignItems:'center', justifyContent:'center', cursor:'pointer', color:'#fff' }}>
                 <X size={16} />

@@ -16,9 +16,11 @@ export interface RingkasanPeriode {
   /** Bulan tagihan paling awal dan paling akhir yang ikut dihitung, untuk keterangan card */
   awal:  BulanTahun | null
   akhir: BulanTahun | null
+  /** Datanya tidak lengkap — angkanya tidak boleh dianggap benar */
+  gagal: boolean
 }
 
-export const RINGKASAN_PERIODE_KOSONG: RingkasanPeriode = { total: 0, masuk: 0, awal: null, akhir: null }
+export const RINGKASAN_PERIODE_KOSONG: RingkasanPeriode = { total: 0, masuk: 0, awal: null, akhir: null, gagal: false }
 
 /**
  * Ringkasan nilai tagihan satu periode: tahun ajaran aktif sampai bulan berjalan. Tanpa
@@ -62,7 +64,7 @@ export async function muatRingkasanPeriode(
   const dibayar = new Map<string, number>()
   for (const p of bayarRes.data) dibayar.set(p.tagihan_id, (dibayar.get(p.tagihan_id) ?? 0) + p.jumlah)
 
-  const ringkasan: RingkasanPeriode = { total: 0, masuk: 0, awal: null, akhir: null }
+  const ringkasan: RingkasanPeriode = { ...RINGKASAN_PERIODE_KOSONG, gagal: !!(tagihanRes.error ?? bayarRes.error) }
   for (const t of tagihanRes.data) {
     const idx = periodeIndex(t.bulan, t.tahun)
     if (idx < idxMulai || idx > idxAkhir) continue

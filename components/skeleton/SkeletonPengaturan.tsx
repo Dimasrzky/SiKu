@@ -94,7 +94,10 @@ export const SkeletonPengaturan = () => (
               <div key={label} style={{ display: 'flex', alignItems: 'center', gap: '0.9rem', padding: '0.75rem', border: '1.5px solid var(--border)', borderRadius: 10, background: '#F9FAFB' }}>
                 <Blok lebar={72} tinggi={72} sudut={8} />
                 <div>
-                  <div style={{ fontSize: '0.85rem', fontWeight: 700, color: 'var(--navy-dark)' }}>{label}</div>
+                  <div style={{ fontSize: '0.85rem', fontWeight: 700, color: 'var(--navy-dark)' }}>
+                    {label}
+                    {label === 'Logo Yayasan' && <span style={{ fontWeight: 400, color: 'var(--text-muted)' }}> (Opsional)</span>}
+                  </div>
                   <BlokTeks lebar={170} ukuran="0.74rem" style={{ marginTop: 2 }} />
                   <Blok lebar={92} tinggi={29} sudut={8} style={{ marginTop: 8 }} />
                 </div>

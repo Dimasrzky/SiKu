@@ -5,7 +5,7 @@ import type { DataKop, GambarKop, TandaTangan } from './kopLaporan'
 // 96 dpi (31 Okt 2026): nama yayasan & nama sekolah Times 14 pt (huruf besar/kecil sesuai isian) dengan skala
 // huruf 80%, alamat & email/Hotline Times 11 pt, email bergaris bawah, lalu garis tipis
 // dan garis ganda tebal-tipis yang sedikit lebih panjang. Logo yayasan rata kiri dan logo
-// sekolah rata kanan di ujung garis. Satu perbedaan yang disengaja: di contoh, dua baris
+// sekolah rata kanan di ujung garis; tanpa logo yayasan, logo sekolah di kiri (posisiLogo). Satu perbedaan yang disengaja: di contoh, dua baris
 // nama bergeser ±6 mm ke kanan dari baris alamat (efek Word) — di sini semua baris di
 // satu sumbu tengah. Semua ukuran dalam mm; dokumen jsPDF harus memakai satuan mm.
 
@@ -113,6 +113,16 @@ export function susunTeksKop(doc: jsPDF, kop: DataKop, lebarMax: number): TeksKo
   return { judul, alamat, kontak: { ...kontak, ukuran: ukuranKontak } }
 }
 
+/**
+ * Logo di tiap sisi kop: yayasan kiri dan sekolah kanan. Tanpa logo yayasan, logo sekolah
+ * pindah ke kiri dan sisi kanan kosong; teksnya tetap di sumbu tengah. Dipakai PDF dan Excel.
+ */
+export function posisiLogo(kop: DataKop): { kiri: GambarKop; kanan: GambarKop | null } {
+  return kop.logoYayasan
+    ? { kiri: kop.logoYayasan, kanan: kop.logoSekolah }
+    : { kiri: kop.logoSekolah, kanan: null }
+}
+
 /** Ukuran logo di kop: muat di kotak LOGO_LEBAR_MAX × tinggiMax, perbandingan sisi tetap */
 function ukuranLogo(g: GambarKop, tinggiMax = LOGO_TINGGI_MAX): { w: number; h: number } {
   const s = Math.min(LOGO_LEBAR_MAX / g.lebar, tinggiMax / g.tinggi)
@@ -133,8 +143,9 @@ export interface TataKop {
  */
 export function tataKop(doc: jsPDF, kop: DataKop, { atas, kiri, kanan }: { atas: number; kiri: number; kanan: number }): TataKop {
   const tengah    = (kiri + kanan) / 2
-  const logoKiri  = ukuranLogo(kop.logoYayasan)
-  const logoKanan = ukuranLogo(kop.logoSekolah)
+  const logo      = posisiLogo(kop)
+  const logoKiri  = ukuranLogo(logo.kiri)
+  const logoKanan = logo.kanan ? ukuranLogo(logo.kanan) : { w: 0, h: 0 }
   // Teks di sumbu tengah kop, jadi ruangnya dibatasi logo yang paling lebar
   const lebarTeksMax = kanan - kiri - 2 * (Math.max(logoKiri.w, logoKanan.w) + CELAH_LOGO_TEKS)
   const teks = susunTeksKop(doc, kop, lebarTeksMax)
@@ -160,8 +171,10 @@ export function tataKop(doc: jsPDF, kop: DataKop, { atas, kiri, kanan }: { atas:
     // bocor ke teks lain di halaman ini
     d.saveGraphicsState()
 
-    d.addImage(kop.logoYayasan.dataUrl, kop.logoYayasan.format, kiri, yLogo(logoKiri.h), logoKiri.w, logoKiri.h, 'kop-logo-yayasan')
-    d.addImage(kop.logoSekolah.dataUrl, kop.logoSekolah.format, kanan - logoKanan.w, yLogo(logoKanan.h), logoKanan.w, logoKanan.h, 'kop-logo-sekolah')
+    d.addImage(logo.kiri.dataUrl, logo.kiri.format, kiri, yLogo(logoKiri.h), logoKiri.w, logoKiri.h, 'kop-logo-kiri')
+    if (logo.kanan) {
+      d.addImage(logo.kanan.dataUrl, logo.kanan.format, kanan - logoKanan.w, yLogo(logoKanan.h), logoKanan.w, logoKanan.h, 'kop-logo-kanan')
+    }
 
     d.setFont('times', 'normal')
     d.setTextColor(0, 0, 0)

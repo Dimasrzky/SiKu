@@ -4,11 +4,12 @@ import { useState, useMemo, useEffect, useCallback, Suspense } from 'react'
 import Image from 'next/image'
 import { BarChart2, Database, AlertTriangle, Download, Receipt, Users, GraduationCap, FileSpreadsheet, FileText } from 'lucide-react'
 import { supabase } from '@/lib/supabase'
+import { ambilPerPotong } from '@/lib/ambilSemua'
+import { rekapTunggakanPerSiswa } from '@/lib/rekapTunggakan'
 import { unduhTabel, type FormatEkspor } from '@/lib/unduhTabelLaporan'
 import { useKopLaporan } from '@/lib/useKopLaporan'
 import { ModalKopBelumLengkap } from '@/components/laporan/ModalKopBelumLengkap'
 import { ModalPilihKomponen } from '@/components/laporan/ModalPilihKomponen'
-import { batasJatuhTempo, type WaktuTagihan } from '@/lib/statusTagihan'
 import {
   hitungRingkasan, hitungPemasukan, umurTunggakan, trenTagihanRealisasi, adalahTunggakan, tunggakanTahunSebelumnya,
   komposisiStatusSiswa, jumlahSiswaTertunggak, belumTiba,
@@ -165,12 +166,6 @@ function formatDateLocal(d: Date): string {
   return `${y}-${m}-${day}`
 }
 
-// Jatuh tempo per tagihan (snapshot paket kelasnya), ditulis sebagai tanggal WIB
-// YYYY-MM-DD — batasJatuhTempo berupa 23:59:59 WIB, jadi tanggalnya dibaca di zona itu.
-function getJatuhTempoTanggal(t: WaktuTagihan): string {
-  return batasJatuhTempo(t).toLocaleDateString('en-CA', { timeZone: 'Asia/Jakarta' })
-}
-
 // ── Types ─────────────────────────────────────────────────────────────────────
 
 /** Rincian tagihan di unduhan — cukup untuk label jenis dan pembagian per komponen */
@@ -220,15 +215,12 @@ interface GatewayTrxRaw {
   ipaymu_trx_id:   string | null
   ipaymu_response: { fee?: string } | null
 }
-interface TunggakanTagihanRaw {
-  id:            string
-  bulan:         number
-  tahun:         number
-  status:        'lunas' | 'belum_bayar' | 'cicilan'
-  total_nominal: number
-  jatuh_tempo:   string | null
-  siswa:         { nama: string; nis: string | null; nisn: string | null; kelas: { id: string; nama: string } | null } | null
-  tagihan_item:  ItemEkspor[]
+interface SiswaTunggakanRaw {
+  id:    string
+  nama:  string
+  nis:   string | null
+  nisn:  string | null
+  kelas: { nama: string } | null
 }
 interface ExportRow {
   tanggal:         string
@@ -621,6 +613,8 @@ function LaporanContent() {
   // Selalu semua tunggakan outstanding sampai hari ini — tidak terikat filter periode dropdown,
   // karena tunggakan bersifat akumulatif (piutang lintas bulan), bukan snapshot satu periode.
   // Isinya sama persis dengan kartu Umur tunggakan: predikat adalahTunggakan yang sama.
+  // Satu baris per siswa dengan total semua tunggakannya (permintaan user 2 Des 2026,
+  // lib/rekapTunggakan).
 
   // Per komponen: tagihan diproyeksikan ke komponen terpilih lebih dulu, jadi tagihan yang
   // SPP-nya sudah lunas tidak ikut walau komponen lainnya masih menunggak
@@ -630,13 +624,6 @@ function LaporanContent() {
     const kolom = pilihan ? kolomKomponen(pilihan, opsiKomponen) : null
     const pisah = !!pilihan && pisahPerKomponen(pilihan)
     const info  = infoKomponen(pilihan)
-    const pesanKosong = pilihan ? 'Tidak ada tunggakan komponen terpilih saat ini.' : 'Tidak ada tunggakan saat ini.'
-
-    const tunggakanRows     = (pilih ? proyeksiSemua(metrikRows, rincianPerTagihan, pilih) : metrikRows)
-      .filter(t => adalahTunggakan(t, sekarang))
-    const tunggakanIds      = tunggakanRows.map(t => t.id)
-    const terbayarPerTagihan = new Map(tunggakanRows.map(t => [t.id, t.terbayar]))
-    const proyeksiPerTagihan = new Map(tunggakanRows.map(t => [t.id, t]))
 
     /** Sisa tiap kolom komponen satu tagihan */
     const sisaPerKolom = (id: string): number[] => {
@@ -648,8 +635,19 @@ function LaporanContent() {
       })
     }
 
-    if (tunggakanIds.length === 0) {
-      setExportNotice(pesanKosong)
+    const rekap = rekapTunggakanPerSiswa(
+      (pilih ? proyeksiSemua(metrikRows, rincianPerTagihan, pilih) : metrikRows)
+        .filter(t => adalahTunggakan(t, sekarang))
+        .map(t => {
+          const perKolom = pisah ? sisaPerKolom(t.id) : []
+          return {
+            siswa_id: t.siswa_id, bulan: t.bulan, tahun: t.tahun, perKolom,
+            sisa: pisah ? perKolom.reduce((total, x) => total + x, 0) : t.total_nominal - t.terbayar,
+          }
+        }),
+    )
+    if (rekap.length === 0) {
+      setExportNotice(pilihan ? 'Tidak ada tunggakan komponen terpilih saat ini.' : 'Tidak ada tunggakan saat ini.')
       return
     }
 
@@ -658,59 +656,32 @@ function LaporanContent() {
       const kop = await siapkanKop(format)
       if (!kop) return
 
-      const [{ data: tagihanData, error }, paketByKelas] = await Promise.all([
-        supabase
-          .from('tagihan')
-          .select(`id, bulan, tahun, status, total_nominal, jatuh_tempo, siswa:siswa_id(nama, nis, nisn, kelas:kelas_id(id, nama)), ${ITEM_EKSPOR_SELECT}`)
-          .in('id', tunggakanIds)
-          .limit(5000),
-        buildPaketByKelasMap(sekolahId),
-      ])
-
-      if (error) console.error('[Export Laporan Tunggakan] gagal memuat tagihan:', error)
-
-      const detailList = (tagihanData ?? []) as unknown as TunggakanTagihanRaw[]
-
-      const rows = detailList
-        .map(t => {
-          const kelasId  = t.siswa?.kelas?.id ?? null
-          const proyeksi = proyeksiPerTagihan.get(t.id)
-          const perKolom = pisah ? sisaPerKolom(t.id) : []
-          const r        = rincianPerTagihan.get(t.id)
-          // Per komponen: yang disebut hanya komponen terpilih yang masih bersisa
-          const masihBersisa = (kunci: string) => {
-            const b = r?.komponen.get(kunci)
-            return !!pilih?.has(kunci) && !!b && b.ditagih > b.terbayar
-          }
-          return {
-            nisn:       nisnOrNis(t.siswa),
-            nama:       t.siswa?.nama ?? '-',
-            kelas:      t.siswa?.kelas?.nama ?? '-',
-            jenis:      pilih
-              ? resolveJenisTerpilih(t.tagihan_item, t.bulan, t.tahun, kelasId, paketByKelas, masihBersisa)
-              : resolveJenisLabel(t.tagihan_item, t.bulan, t.tahun, kelasId, paketByKelas),
-            periode:    `${BULAN_NAMES_FULL[t.bulan]} ${t.tahun}`,
-            nominal:    pisah
-              ? perKolom.reduce((s, x) => s + x, 0)
-              : pilih && proyeksi
-                ? proyeksi.total_nominal - proyeksi.terbayar
-                : t.total_nominal - (terbayarPerTagihan.get(t.id) ?? 0),
-            perKolom,
-            jatuhTempo: getJatuhTempoTanggal(t),
-            status:     (pilih ? proyeksi?.status : t.status) === 'cicilan' ? 'Cicilan' : 'Belum Bayar',
-            bulan:      t.bulan,
-            tahun:      t.tahun,
-          }
-        })
-        .sort((a, b) => a.tahun - b.tahun || a.bulan - b.bulan || a.nama.localeCompare(b.nama, 'id'))
-
-      if (rows.length === 0) {
-        setExportNotice(pesanKosong)
+      // Lengkap atau gagal: siswa yang tidak termuat akan hilang dari laporan beserta totalnya
+      const { data: daftarSiswa, error } = await ambilPerPotong<SiswaTunggakanRaw>(rekap.map(r => r.siswa_id), (ids, dari, sampai) => supabase
+        .from('siswa')
+        .select('id, nama, nis, nisn, kelas:kelas_id(nama)')
+        .in('id', ids)
+        .order('id')
+        .range(dari, sampai))
+      const siswa = new Map(daftarSiswa.map(x => [x.id, x]))
+      if (error || rekap.some(r => !siswa.has(r.siswa_id))) {
+        console.error('[Export Laporan Tunggakan] gagal memuat siswa:', error)
+        setExportNotice('Data siswa gagal dimuat. Periksa koneksi lalu coba lagi.')
         return
       }
 
-      // Dipisah: satu kolom per komponen + total, di bawah judul "Nominal Tunggakan"
-      const kolomNominal = pisah && kolom ? [...kolom.map(k => k.label), 'Total'] : ['Nominal Tunggakan']
+      // Urut kelas lalu nama; yang tidak punya kelas (alumni) paling akhir
+      const rows = rekap
+        .map(r => {
+          const x = siswa.get(r.siswa_id)
+          return { ...r, nisn: nisnOrNis(x), nama: x?.nama ?? '-', kelas: x?.kelas?.nama ?? null }
+        })
+        .sort((a, b) => Number(a.kelas === null) - Number(b.kelas === null)
+          || (a.kelas ?? '').localeCompare(b.kelas ?? '', 'id', { numeric: true })
+          || a.nama.localeCompare(b.nama, 'id'))
+
+      // Dipisah: satu kolom per komponen + total, di bawah judul "Total Tunggakan"
+      const kolomNominal = pisah && kolom ? [...kolom.map(k => k.label), 'Total'] : ['Total Tunggakan']
       const n = kolomNominal.length
       await unduhTabel({
         format,
@@ -719,15 +690,14 @@ function LaporanContent() {
         judul:       'Laporan Tunggakan',
         keterangan:  `Semua tunggakan yang sudah lewat jatuh tempo per ${now.toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' })}${info.keterangan}`,
         kop,
-        headers:     ['No', 'NISN', 'Nama Siswa', 'Kelas', 'Jenis Tunggakan', 'Bulan/Periode', ...kolomNominal, 'Jatuh Tempo', 'Status'],
-        grupKepala:  pisah ? [{ label: 'Nominal Tunggakan', dari: 6, jumlah: n }] : undefined,
-        baris:       rows.map((r, i) => [
-          i + 1, r.nisn, r.nama, r.kelas, r.jenis, r.periode,
-          ...(pisah ? [...r.perKolom, r.nominal] : [r.nominal]),
-          r.jatuhTempo, r.status,
+        headers:     ['No', 'NISN', 'Nama Siswa', 'Kelas', 'Bulan/Periode', ...kolomNominal],
+        grupKepala:  pisah ? [{ label: 'Total Tunggakan', dari: 5, jumlah: n }] : undefined,
+        baris:       rows.map((r, no) => [
+          no + 1, r.nisn, r.nama, r.kelas ?? '-', r.periode,
+          ...(pisah ? [...r.perKolom, r.total] : [r.total]),
         ]),
-        lebarKolom:  [5, 14, 24, 10, 32, 16, ...kolomNominal.map(() => (pisah ? 15 : 18)), 14, 14],
-        kolomRupiah: Array.from({ length: n }, (_, i) => 6 + i),
+        lebarKolom:  [5, 14, 28, 10, 34, ...kolomNominal.map(() => (pisah ? 15 : 18))],
+        kolomRupiah: Array.from({ length: n }, (_, k) => 5 + k),
       })
     } finally {
       setExportingTunggakan(false)
