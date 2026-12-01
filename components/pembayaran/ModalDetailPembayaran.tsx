@@ -5,8 +5,10 @@ import { CheckCircle2, Clock, X } from 'lucide-react'
 import { supabase } from '@/lib/supabase'
 import { BULAN_PANJANG, formatRupiah } from '@/lib/formatLaporan'
 import { rincianPembayaran } from '@/lib/komponenDibayar'
+import type { LogPembayaran } from '@/lib/editPembayaran'
 import type { ItemRincian, UnitBayar } from '@/lib/rincianKomponen'
 import { BlokTeks, giliran } from '@/components/skeleton/Blok'
+import { muatRiwayatPerubahan, RiwayatPerubahan } from './RiwayatPerubahan'
 
 // Isi tombol mata di riwayat halaman Pembayaran (masukan bendahara, 29 Nov 2026): satu
 // baris riwayat dibayar untuk komponen apa saja. Aturannya di lib/komponenDibayar.
@@ -14,6 +16,8 @@ import { BlokTeks, giliran } from '@/components/skeleton/Blok'
 // adalah komponen pilihan orang tua, ditandai belum tercatat.
 
 export interface DetailPembayaran {
+  /** null untuk bukti transfer yang belum diverifikasi */
+  pembayaranId: string | null
   tagihanId:    string
   siswa:        { nama: string; nis: string | null; kelas: string; warna: string; inisial: string }
   /** Bulan tagihan yang dibayar, mis. "November 2026"; satu bukti transfer bisa memuat beberapa */
@@ -66,12 +70,24 @@ export const ModalDetailPembayaran = ({ detail, onTutup }: {
   detail:  DetailPembayaran
   onTutup: () => void
 }) => {
-  const { tagihanId, siswa, bulanTagihan, menunggu, nominal } = detail
+  const { pembayaranId, tagihanId, siswa, bulanTagihan, menunggu, nominal } = detail
   const tercatat = menunggu === null
 
   // Rincian tagihannya, untuk tahu apakah pembayaran ini menutup semua komponennya
   const [items, setItems] = useState<ItemDetail[] | null>(null)
   const [gagal, setGagal] = useState(false)
+  const [log,   setLog]   = useState<LogPembayaran[]>([])
+
+  useEffect(() => {
+    if (!pembayaranId) return
+    let batal = false
+    const muat = async () => {
+      const hasil = await muatRiwayatPerubahan(pembayaranId)
+      if (!batal) setLog(hasil)
+    }
+    muat()
+    return () => { batal = true }
+  }, [pembayaranId])
 
   useEffect(() => {
     if (!tercatat) return
@@ -203,6 +219,8 @@ export const ModalDetailPembayaran = ({ detail, onTutup }: {
             </div>
           )}
         </div>
+
+        {log.length > 0 && <RiwayatPerubahan log={log} />}
       </div>
     </div>
   )

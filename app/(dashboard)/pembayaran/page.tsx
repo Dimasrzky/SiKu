@@ -3,11 +3,12 @@
 import { Suspense, useState, useEffect, useMemo } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import {
-  Search, Banknote, ChevronDown, CreditCard, X, Eye, History,
+  Search, Banknote, ChevronDown, CreditCard, X, Eye, History, Pencil,
   CheckCircle2, Wallet, Building2, QrCode, TrendingUp,
 } from 'lucide-react'
 import { supabase } from '@/lib/supabase'
 import { ambilPerPotong, ambilSemua } from '@/lib/ambilSemua'
+import { dicatatBendahara } from '@/lib/editPembayaran'
 import { periodeDariISO, periodeIndex, TA_PERIODE_SELECT } from '@/lib/komponenTagihan'
 import { muatRingkasanPeriode, RINGKASAN_PERIODE_KOSONG, type RingkasanPeriode } from '@/lib/ringkasanPeriode'
 import { bulanPembanding, labelRentangBulan, memuatHariIni, rentangBayar, ringkasBulanan } from '@/lib/periodePembayaran'
@@ -16,6 +17,7 @@ import type { TahunAjaranLaporan } from '@/lib/useDataLaporan'
 import { useFilterPembayaran } from '@/lib/useFilterPembayaran'
 import { FilterPembayaran } from '@/components/pembayaran/FilterPembayaran'
 import { ModalDetailPembayaran } from '@/components/pembayaran/ModalDetailPembayaran'
+import { ModalEditPembayaran, type HasilEdit } from '@/components/pembayaran/ModalEditPembayaran'
 import { IsiSkeletonPembayaran, SkeletonPembayaran } from '@/components/skeleton/SkeletonPembayaran'
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -26,6 +28,8 @@ const BULAN_NAMES = [
 ]
 
 const formatRp = (n: number) => 'Rp ' + n.toLocaleString('id-ID')
+
+const waktuMs = (iso: string): number => new Date(iso).getTime()
 
 const formatRpShort = (n: number) => {
   if (n >= 1_000_000_000) return `Rp ${(n / 1_000_000_000).toFixed(1)}M`
@@ -70,6 +74,9 @@ interface PembayaranRecord {
   catatan:      string | null
   /** Komponen yang ditutup (lib/rincianKomponen); null = tanpa rincian */
   alokasi:      unknown
+  status:         string
+  sumber:         string | null
+  gateway_trx_id: string | null
 }
 
 /** Satu pembayaran beserta tagihannya (bulan apa pun) */
@@ -99,7 +106,7 @@ interface RiwayatSiswa {
 }
 
 const SELECT_TAGIHAN    = 'id, total_nominal, status, bulan, tahun, siswa:siswa_id(id, nama, nis, no_wa, kelas:kelas_id(id, nama, warna, jenjang))'
-const SELECT_PEMBAYARAN = 'id, tagihan_id, jumlah, metode, tanggal_bayar, catatan, alokasi'
+const SELECT_PEMBAYARAN = 'id, tagihan_id, jumlah, metode, tanggal_bayar, catatan, alokasi, status, sumber, gateway_trx_id'
 
 /** `semuaBayar` = seluruh pembayaran tagihan-tagihan itu, dasar "Pembayaran ke-" dan pelunasnya */
 function susunRiwayat(
@@ -169,6 +176,10 @@ type EffectiveStatus = 'lunas' | 'cicilan' | 'belum_bayar' | 'menunggak' | 'menu
 
 interface DisplayRow {
   key:             string
+  /** null untuk bukti transfer yang belum diverifikasi */
+  pembayaran_id:   string | null
+  /** Dicatat bendahara, jadi bisa diubah dan dihapus (lib/editPembayaran) */
+  bisa_edit:       boolean
   tagihan_id:      string
   siswa_id:        string
   siswa_nama:      string
@@ -285,6 +296,9 @@ function PembayaranContent() {
 
   // Baris yang dibuka lewat tombol mata
   const [detail,       setDetail]       = useState<DisplayRow | null>(null)
+  // Baris yang dibuka lewat tombol pensil, lalu pemberitahuan sesudah disimpan
+  const [edit,         setEdit]         = useState<DisplayRow | null>(null)
+  const [kabar,        setKabar]        = useState('')
 
   // Modal state
   const [modal,        setModal]        = useState<DisplayRow | null>(null)
@@ -508,6 +522,8 @@ function PembayaranContent() {
       const pilihan = bacaPilihanTersimpan(v.pilihan)
       rows.push({
         key:             `verif_${v.id}`,
+        pembayaran_id:   null,
+        bisa_edit:       false,
         tagihan_id:      v.tagihan_id,
         siswa_id:        v.siswa?.id ?? '',
         siswa_nama:      v.siswa?.nama ?? '-',
@@ -545,6 +561,8 @@ function PembayaranContent() {
       const kelas = t.siswa?.kelas
       rows.push({
         key:             `${t.id}_${p.id}`,
+        pembayaran_id:   p.id,
+        bisa_edit:       dicatatBendahara(p),
         tagihan_id:      t.id,
         siswa_id:        t.siswa?.id ?? '',
         siswa_nama:      t.siswa?.nama ?? '-',
@@ -644,6 +662,26 @@ function PembayaranContent() {
   const paginated  = filtered.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE)
   const goToPage   = (p: number) => setCurrentPage(Math.max(1, Math.min(p, totalPages)))
 
+  // ── Edit ──────────────────────────────────────────────────────────────────
+
+  const bukaEdit = (row: DisplayRow) => { setKabar(''); setEdit(row) }
+
+  /** `hasil` null = ditutup tanpa menyimpan; `usang` = data di halaman ini mungkin sudah berubah */
+  const tutupEdit = (hasil: HasilEdit | null, usang: boolean) => {
+    const nama = edit?.siswa_nama ?? ''
+    setEdit(null)
+    if (!hasil && !usang) return
+    setMuatUlang(n => n + 1)
+    if (!hasil) return
+    if (hasil.aksi === 'hapus') { setKabar(`Pembayaran ${nama} sudah dihapus.`); return }
+    // Tabel mengikuti tanggal bayar, jadi baris yang tanggalnya pindah bisa tidak tampil di sini
+    const waktu    = `${hasil.tanggal}T00:00:00+07:00`
+    const tampil   = siswaId !== '' || ((!dari || waktuMs(waktu) >= waktuMs(dari)) && (!sebelum || waktuMs(waktu) < waktuMs(sebelum)))
+    const [y, b, h] = hasil.tanggal.split('-').map(Number)
+    setKabar(`Pembayaran ${nama} sudah diubah${hasil.jumlahBaris > 1 ? ` dan dibagi menjadi ${hasil.jumlahBaris} baris, satu per bulan tagihan` : ''}.`
+      + (tampil ? '' : ` Tanggal bayarnya sekarang ${h} ${BULAN_NAMES[b]} ${y}, jadi tidak tampil di periode ini. Pilih periode ${BULAN_NAMES[b]} ${y} untuk melihatnya.`))
+  }
+
   // ── Modal ─────────────────────────────────────────────────────────────────
 
   const closeModal = () => { setModal(null); setSavedOk(false); setSaveError('') }
@@ -729,6 +767,17 @@ function PembayaranContent() {
           )}
         </div>
       </div>
+
+      {kabar && (
+        <div role="status" style={{ display:'flex', alignItems:'flex-start', gap:10, background:'#F0FDF4', border:'1.5px solid #BBF7D0', borderRadius:10, padding:'0.75rem 1rem', marginBottom:'1.25rem', fontSize:'0.85rem', fontWeight:600, color:'#166534', lineHeight:1.5 }}>
+          <CheckCircle2 size={17} style={{ flexShrink:0, marginTop:2 }} />
+          <span style={{ flex:1, minWidth:0 }}>{kabar}</span>
+          <button type="button" onClick={() => setKabar('')} aria-label="Tutup pemberitahuan" className="fp-tekan"
+            style={{ background:'none', border:'none', padding:2, display:'flex', color:'#166534', cursor:'pointer', flexShrink:0 }}>
+            <X size={16} />
+          </button>
+        </div>
+      )}
 
       {/* ── Main content ───────────────────────────────────────────────────── */}
       {gagal ? (
@@ -1003,11 +1052,20 @@ function PembayaranContent() {
                           </td>
 
                           <td style={{ padding:'0.7rem 1rem' }}>
-                            <button type="button" onClick={() => setDetail(row)}
-                              title="Lihat komponen yang dibayar" aria-label={`Lihat komponen yang dibayar ${row.siswa_nama}`} className="fp-tekan"
-                              style={{ width:30, height:30, display:'flex', alignItems:'center', justifyContent:'center', background:'none', border:'1px solid #E2E8F0', borderRadius:8, cursor:'pointer', color:'#64748B', padding:0 }}>
-                              <Eye size={14} />
-                            </button>
+                            <div style={{ display:'flex', gap:6 }}>
+                              <button type="button" onClick={() => setDetail(row)}
+                                title="Lihat komponen yang dibayar" aria-label={`Lihat komponen yang dibayar ${row.siswa_nama}`} className="fp-tekan"
+                                style={{ width:30, height:30, display:'flex', alignItems:'center', justifyContent:'center', background:'none', border:'1px solid #E2E8F0', borderRadius:8, cursor:'pointer', color:'#64748B', padding:0 }}>
+                                <Eye size={14} />
+                              </button>
+                              {row.bisa_edit && (
+                                <button type="button" onClick={() => bukaEdit(row)}
+                                  title="Edit atau hapus pembayaran" aria-label={`Edit atau hapus pembayaran ${row.siswa_nama}`} className="fp-tekan"
+                                  style={{ width:30, height:30, display:'flex', alignItems:'center', justifyContent:'center', background:'none', border:'1px solid #E2E8F0', borderRadius:8, cursor:'pointer', color:'#64748B', padding:0 }}>
+                                  <Pencil size={14} />
+                                </button>
+                              )}
+                            </div>
                           </td>
                         </tr>
                       )
@@ -1058,6 +1116,7 @@ function PembayaranContent() {
           key={detail.key}
           onTutup={() => setDetail(null)}
           detail={{
+            pembayaranId: detail.pembayaran_id,
             tagihanId:    detail.tagihan_id,
             siswa:        { nama: detail.siswa_nama, nis: detail.siswa_nis, kelas: detail.kelas_nama, warna: detail.kelas_warna, inisial: getInitials(detail.siswa_nama) },
             bulanTagihan: detail.bulan_tagihan,
@@ -1071,6 +1130,16 @@ function PembayaranContent() {
               ? { pilihan: detail.pilihan, totalDipilih: detail.cicilan?.totalDipilih ?? detail.nominal }
               : null,
           }}
+        />
+      )}
+
+      {/* ── Edit atau hapus (tombol pensil) ────────────────────────────────── */}
+      {edit?.pembayaran_id && (
+        <ModalEditPembayaran
+          key={edit.key}
+          pembayaranId={edit.pembayaran_id}
+          siswa={{ nama: edit.siswa_nama, nis: edit.siswa_nis, kelas: edit.kelas_nama, warna: edit.kelas_warna, inisial: getInitials(edit.siswa_nama) }}
+          onTutup={tutupEdit}
         />
       )}
 

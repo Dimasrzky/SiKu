@@ -128,8 +128,12 @@ export const IsiSkeletonPembayaran = ({ keterangan = 'bulan ini', bulanTren = ['
                   <Blok lebar={96} tinggi={10} style={{ marginTop: 5 }} />
                 </td>
                 <td style={sSel}><Blok lebar={giliran([70, 84, 62], i)} tinggi={23} sudut={20} /></td>
-                {/* Tombol mata */}
-                <td style={{ padding: '0.7rem 1rem' }}><Blok lebar={30} tinggi={30} sudut={8} /></td>
+                {/* Tombol mata dan pensil */}
+                <td style={{ padding: '0.7rem 1rem' }}>
+                  <div style={{ display: 'flex', gap: 6 }}>
+                    <Blok lebar={30} tinggi={30} sudut={8} /><Blok lebar={30} tinggi={30} sudut={8} />
+                  </div>
+                </td>
               </tr>
             ))}
           </tbody>
