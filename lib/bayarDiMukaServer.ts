@@ -6,6 +6,7 @@ import {
 import { rancangRincianSiswa, type KomponenTerbit } from './generateTagihan'
 import type { PotonganBeasiswa } from './hitungUlangTagihan'
 import { periodeDariISO, periodeIndex } from './komponenTagihan'
+import { berlakuDiBulan, KOLOM_MASA, type MasaPotongan } from './masaPotongan'
 import { belumTiba } from './metrikLaporan'
 import { bacaSiswaIds } from './pengingat/permintaan'
 import { bulanTahunWIB } from './pengingat/waktu'
@@ -94,7 +95,7 @@ async function muatKonteks(db: SupabaseClient, sekolahId: string, siswaId: strin
       .select('komponen_id, nominal, komponen:komponen_id(nama, jenis, kelas_warna)')
       .eq('siswa_id', siswa.id).eq('sekolah_id', sekolahId).limit(200),
     db.from('beasiswa_siswa')
-      .select('berlaku_sampai, beasiswa:beasiswa_id(jenis_potongan, persen, nominal, beasiswa_komponen(komponen_id))')
+      .select(`${KOLOM_MASA}, beasiswa:beasiswa_id(jenis_potongan, persen, nominal, beasiswa_komponen(komponen_id))`)
       .eq('siswa_id', siswa.id).limit(200),
     ambilSemua<TagihanRaw>((dari, sampai) => db.from('tagihan')
       .select('id, bulan, tahun, jatuh_tempo, total_nominal, status, tagihan_item(id, nama_komponen, nominal, potongan, komponen:komponen_id(kelas_warna))')
@@ -124,15 +125,13 @@ async function muatKonteks(db: SupabaseClient, sekolahId: string, siswaId: strin
   const paket    = paketKelas ? keKomponen(paketKelas.paket_komponen) : []
   const individu = keKomponen((individuRes.data ?? []) as unknown as BarisKomponen[])
 
-  type BeasiswaRaw = {
-    berlaku_sampai: string | null
+  type BeasiswaRaw = MasaPotongan & {
     beasiswa: { jenis_potongan: 'persen' | 'nominal'; persen: number | null; nominal: number | null; beasiswa_komponen: { komponen_id: string }[] } | null
   }
-  /** Potongan yang masih berlaku pada awal bulan itu */
+  /** Potongan yang berlaku di bulan tagihan itu (lib/masaPotongan) */
   const potonganPada = (b: { bulan: number; tahun: number }): PotonganBeasiswa[] => {
-    const tanggal = `${b.tahun}-${String(b.bulan).padStart(2, '0')}-01`
     return ((beasiswaRes.data ?? []) as unknown as BeasiswaRaw[])
-      .filter(r => !r.berlaku_sampai || r.berlaku_sampai.slice(0, 10) >= tanggal)
+      .filter(r => berlakuDiBulan(r, b.bulan, b.tahun))
       .flatMap(r => r.beasiswa ? [{
         jenis_potongan: r.beasiswa.jenis_potongan, persen: r.beasiswa.persen, nominal: r.beasiswa.nominal,
         komponen_ids: new Set(r.beasiswa.beasiswa_komponen.map(bk => bk.komponen_id)),

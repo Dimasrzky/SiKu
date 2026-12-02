@@ -36,6 +36,8 @@ export interface BarisPotongan {
   terbayar:        number
   /** Alasan tidak bisa dipotong; null kalau bisa */
   terkunci:        string | null
+  /** Dipotong potongan berentang bulan (lib/masaPotongan) — tercentang sejak awal, juga SPP */
+  dariRentang:     boolean
 }
 
 /** Batasi pemeriksaan ke potongan yang baru disimpan; kosong = semua siswa berpotongan */

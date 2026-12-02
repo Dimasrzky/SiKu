@@ -8,7 +8,8 @@ import {
   TA_PERIODE_SELECT, type PeriodeTahunAjaran, type RiwayatTagih,
 } from './komponenTagihan'
 import { bulanTahunWIB } from './pengingat/waktu'
-import { tagihanBukti, tanggalWIB } from './rincianKomponen'
+import { awalBulan, berlakuDiBulan, KOLOM_MASA, type MasaPotongan } from './masaPotongan'
+import { tagihanBukti } from './rincianKomponen'
 import {
   labelBulan, MAKS_TAHUN_LAMA, NOMINAL_MAKS, SUMBER_INPUT_MANUAL,
   type BulanTunggakanAwal, type DataTunggakanAwal, type HasilSimpanTunggakanAwal, type KomponenTunggakanAwal,
@@ -40,7 +41,7 @@ type PaketRaw = {
   paket_komponen: { komponen_id: string; nominal: number; komponen: KomponenEmbed }[]
 }
 type IndividuRaw = { komponen_id: string; nominal: number; komponen: KomponenEmbed }
-type BeasiswaRaw = {
+type BeasiswaRaw = MasaPotongan & {
   beasiswa: { jenis_potongan: 'persen' | 'nominal'; persen: number | null; nominal: number | null; beasiswa_komponen: { komponen_id: string }[] } | null
 }
 
@@ -163,8 +164,6 @@ async function muatKonteks(db: SupabaseClient, sekolahId: string, siswaId: strin
   const tahunLama    = susunTahunLama(mulai, bulanLalu)
   const dalamLama    = new Set(tahunLama.flatMap(t => t.bulan.map(kunciBulan)))
 
-  // Tanggal WIB: pukul 00.00–06.59 WIB tanggal UTC masih kemarin
-  const hariIni = tanggalWIB(new Date())
   const [paketRes, individuRes, beasiswaRes, tagihanRes, komponenRes] = await Promise.all([
     db.from('paket')
       .select('paket_kelas(kelas_id), paket_komponen(komponen_id, nominal, komponen:komponen_id(nama, jenis, kelas_warna))')
@@ -172,11 +171,11 @@ async function muatKonteks(db: SupabaseClient, sekolahId: string, siswaId: strin
     db.from('siswa_komponen_individu')
       .select('komponen_id, nominal, komponen:komponen_id(nama, jenis, kelas_warna)')
       .eq('siswa_id', siswa.id).limit(200),
-    // Beasiswa yang berlaku hari ini, sama dengan penerbitan — hanya untuk usulan nominal
+    // Beasiswa yang berlaku bulan ini, sama dengan penerbitan — hanya untuk usulan nominal
     db.from('beasiswa_siswa')
-      .select('beasiswa:beasiswa_id(jenis_potongan, persen, nominal, beasiswa_komponen(komponen_id))')
+      .select(`${KOLOM_MASA}, beasiswa:beasiswa_id(jenis_potongan, persen, nominal, beasiswa_komponen(komponen_id))`)
       .eq('siswa_id', siswa.id)
-      .or(`berlaku_sampai.is.null,berlaku_sampai.gte.${hariIni}`)
+      .or(`berlaku_sampai.is.null,berlaku_sampai.gte.${awalBulan(kini.bulan, kini.tahun)}`)
       .limit(50),
     // Seluruh tagihan siswa: bahan keadaan tiap bulan dan riwayat komponen per semester /
     // sekali bayar. Diambil bertahap supaya tidak terpotong diam-diam.
@@ -213,6 +212,7 @@ async function muatKonteks(db: SupabaseClient, sekolahId: string, siswaId: strin
     .map(r => ({ komponen_id: r.komponen_id, nominal: r.nominal, nama: r.komponen?.nama ?? '', jenis: r.komponen?.jenis ?? '' }))
 
   const beasiswa: PotonganBeasiswa[] = ((beasiswaRes.data ?? []) as unknown as BeasiswaRaw[])
+    .filter(r => berlakuDiBulan(r, kini.bulan, kini.tahun))
     .flatMap(r => r.beasiswa ? [{
       jenis_potongan: r.beasiswa.jenis_potongan, persen: r.beasiswa.persen, nominal: r.beasiswa.nominal,
       komponen_ids: new Set(r.beasiswa.beasiswa_komponen.map(bk => bk.komponen_id)),

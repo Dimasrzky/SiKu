@@ -17,7 +17,8 @@ import { periodeIndex, TA_PERIODE_SELECT, type PeriodeTahunAjaran } from '@/lib/
 import { pesanPenahanTerbit, statusPenerbitan } from '@/lib/statusPenerbitan'
 import { adalahTunggakan, tunggakanTahunSebelumnya } from '@/lib/metrikLaporan'
 import { sisaTagihan } from '@/lib/tagihanTertagih'
-import { bacaPilihanTersimpan, bagiPerUnit, tagihanBukti, tanggalWIB } from '@/lib/rincianKomponen'
+import { berlakuDiBulan } from '@/lib/masaPotongan'
+import { bacaPilihanTersimpan, bagiPerUnit, tagihanBukti } from '@/lib/rincianKomponen'
 import { usePengingat } from '@/lib/usePengingat'
 import { usePengingatManual } from '@/lib/usePengingatManual'
 import { JABATAN } from '@/lib/jabatan'
@@ -100,7 +101,7 @@ interface BeasiswaProgRaw {
   nominal:        number | null
   /** Komponen tagihan yang dicakup program — potongan hanya berlaku atas komponen ini */
   beasiswa_komponen: { komponen_id: string }[]
-  beasiswa_siswa: { siswa_id: string; berlaku_sampai: string | null }[]
+  beasiswa_siswa: { siswa_id: string; berlaku_mulai: string | null; berlaku_sampai: string | null }[]
 }
 
 /** Rincian tagihan bulan berjalan per siswa — dasar hitungan potongan beasiswa */
@@ -325,8 +326,6 @@ async function loadDashData(sid: string, siswaTotal: number): Promise<DashData> 
   const bulanLalu = prevDate.getMonth() + 1
   const tahunLalu = prevDate.getFullYear()
   const last6    = getLast6Months()
-  // Tanggal WIB: pukul 00.00–06.59 WIB tanggal UTC masih kemarin
-  const today    = tanggalWIB(now)
 
   const [
     { count: kelasCount },
@@ -350,7 +349,7 @@ async function loadDashData(sid: string, siswaTotal: number): Promise<DashData> 
       .order('id').range(dari, sampai)),
     supabase
       .from('beasiswa')
-      .select('jenis_potongan, persen, nominal, beasiswa_komponen(komponen_id), beasiswa_siswa(siswa_id, berlaku_sampai)')
+      .select('jenis_potongan, persen, nominal, beasiswa_komponen(komponen_id), beasiswa_siswa(siswa_id, berlaku_mulai, berlaku_sampai)')
       .eq('sekolah_id', sid)
       .eq('jenis', 'beasiswa'),
     supabase
@@ -488,7 +487,7 @@ async function loadDashData(sid: string, siswaTotal: number): Promise<DashData> 
 
   // ── Beasiswa ───────────────────────────────────────────────────────────────
   const activeBsSiswa    = bsProgs.flatMap(bs =>
-    bs.beasiswa_siswa.filter(bss => !bss.berlaku_sampai || bss.berlaku_sampai >= today)
+    bs.beasiswa_siswa.filter(bss => berlakuDiBulan(bss, bulanIni, tahunIni))
   )
   const penerimaBeasiswa = activeBsSiswa.length
 
@@ -511,7 +510,7 @@ async function loadDashData(sid: string, siswaTotal: number): Promise<DashData> 
   const potonganPerSiswa = new Map<string, number>()
   for (const bs of bsProgs) {
     for (const bss of bs.beasiswa_siswa) {
-      if (bss.berlaku_sampai && bss.berlaku_sampai < today) continue
+      if (!berlakuDiBulan(bss, bulanIni, tahunIni)) continue
       const komponen = rincianPerSiswa.get(bss.siswa_id)
       if (!komponen) continue
       const potongan = (bs.beasiswa_komponen ?? []).reduce((s, { komponen_id }) => {

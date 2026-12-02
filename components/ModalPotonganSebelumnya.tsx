@@ -56,7 +56,7 @@ export const ModalPotonganSebelumnya = ({ saring, otomatis, onTutup }: {
     pertamaRef.current = false
     setGalatMuat('')
     setBaris(r.data)
-    setDipilih(new Set(r.data.filter(b => !b.terkunci && bukanBulanan(b.jenis)).map(b => b.tagihan_item_id)))
+    setDipilih(new Set(r.data.filter(b => !b.terkunci && (bukanBulanan(b.jenis) || b.dariRentang)).map(b => b.tagihan_item_id)))
   }, [otomatis])
 
   useEffect(() => {

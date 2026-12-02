@@ -2,7 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { ambilPerPotong, ambilSemua } from './ambilSemua'
 import { komponenDitagihkan, bangunRiwayatTagih, TA_PERIODE_SELECT, type PeriodeTahunAjaran, type RiwayatTagih } from './komponenTagihan'
 import { gabungKomponenSiswa, potonganPerKomponen, type PotonganBeasiswa } from './hitungUlangTagihan'
-import { tanggalWIB } from './rincianKomponen'
+import { awalBulan, berlakuDiBulan, KOLOM_MASA } from './masaPotongan'
 
 // Penerbitan tagihan bulanan: satu tagihan per siswa aktif yang belum punya tagihan pada
 // bulan itu, lengkap dengan rincian komponen, komponen individu, dan potongan beasiswanya.
@@ -23,7 +23,7 @@ type PaketKelasRaw     = { kelas_id: string }
 type PaketForGenerate  = { id: string; paket_kelas: PaketKelasRaw[]; paket_komponen: PaketKomponenRaw[] }
 type SiswaForGenerate  = { id: string; nama: string; kelas_id: string }
 type ExistingTagRow    = { siswa_id: string }
-type BeasiswaSiswaRaw  = { siswa_id: string; beasiswa: { jenis_potongan: 'persen' | 'nominal'; persen: number | null; nominal: number | null; beasiswa_komponen: { komponen_id: string }[] } | null }
+type BeasiswaSiswaRaw  = { siswa_id: string; berlaku_mulai: string | null; berlaku_sampai: string | null; beasiswa: { jenis_potongan: 'persen' | 'nominal'; persen: number | null; nominal: number | null; beasiswa_komponen: { komponen_id: string }[] } | null }
 type IndividuSiswaRaw  = { siswa_id: string; komponen_id: string; nominal: number; komponen: { nama: string; jenis: string } | null }
 type RiwayatRow        = { siswa_id: string; bulan: number; tahun: number; tagihan_item: { komponen_id: string | null }[] }
 
@@ -95,18 +95,16 @@ export async function runGenerate(
   if (e2 || !siswaData) return { success: false, error: 'Gagal memuat data siswa.' }
 
   const siswaIds = (siswaData as SiswaForGenerate[]).map(s => s.id)
-  // Tanggal WIB: penerbitan pukul 00.05 WIB masih tanggal kemarin di UTC, sehingga potongan
-  // yang berakhir di hari terakhir bulan dulu ikut terpakai di tagihan bulan berikutnya
-  const today    = tanggalWIB(new Date())
   // Daftar siswa dipecah per potongan: satu sekolah beberapa ratus siswa sudah membuat URL
   // permintaannya terlalu panjang, dan sejak galat tidak lagi diabaikan itu berarti
   // tagihan tidak terbit sama sekali
   const [{ data: bsData, error: eBeasiswa }, { data: individuData, error: eIndividu }] = await Promise.all([
     ambilPerPotong<BeasiswaSiswaRaw>(siswaIds, (ids, dari, sampai) => db
       .from('beasiswa_siswa')
-      .select('siswa_id, beasiswa:beasiswa_id(jenis_potongan, persen, nominal, beasiswa_komponen(komponen_id))')
+      .select(`siswa_id, ${KOLOM_MASA}, beasiswa:beasiswa_id(jenis_potongan, persen, nominal, beasiswa_komponen(komponen_id))`)
       .in('siswa_id', ids)
-      .or(`berlaku_sampai.is.null,berlaku_sampai.gte.${today}`)
+      // Potongan untuk bulan tagihan ini (lib/masaPotongan); bulan mulainya disaring di bawah
+      .or(`berlaku_sampai.is.null,berlaku_sampai.gte.${awalBulan(bulan, tahun)}`)
       .order('id').range(dari, sampai)),
     ambilPerPotong<IndividuSiswaRaw>(siswaIds, (ids, dari, sampai) => db
       .from('siswa_komponen_individu')
@@ -120,7 +118,7 @@ export async function runGenerate(
 
   const siswaBeasiswaMap = new Map<string, PotonganBeasiswa[]>()
   for (const row of bsData) {
-    if (!row.beasiswa) continue
+    if (!row.beasiswa || !berlakuDiBulan(row, bulan, tahun)) continue
     const list = siswaBeasiswaMap.get(row.siswa_id) ?? []
     list.push({ jenis_potongan: row.beasiswa.jenis_potongan, persen: row.beasiswa.persen, nominal: row.beasiswa.nominal, komponen_ids: new Set(row.beasiswa.beasiswa_komponen.map(bk => bk.komponen_id)) })
     siswaBeasiswaMap.set(row.siswa_id, list)

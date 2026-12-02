@@ -8,7 +8,10 @@ import { supabase } from '@/lib/supabase'
 import { polaIlike } from '@/lib/polaCari'
 import { ambilSemua, ambilPerPotong } from '@/lib/ambilSemua'
 import { galatBesaran } from '@/lib/besaranPotongan'
-import { tanggalWIB } from '@/lib/rincianKomponen'
+import {
+  bulanDari, bulanWIB, daftarBulan, hariMenuju, labelMasa, mulaiDariPilihan, pilihanBulanWIB, pilihanDari, sampaiDariPilihan, statusMasa,
+  type StatusMasa,
+} from '@/lib/masaPotongan'
 import type { SaringPotongan } from '@/lib/potonganSebelumnya'
 import { ModalPotonganSebelumnya } from '@/components/ModalPotonganSebelumnya'
 import { SkeletonBeasiswa } from '@/components/skeleton/SkeletonTagihan'
@@ -34,7 +37,8 @@ interface PotonganRow {
   siswa_nama: string; inisial: string; kelas_nama: string; kelas_warna: string | null
   alasan: string | null; jenis_potongan: 'persen' | 'nominal'; persen: number | null; nominal: number | null
   komponen_ids: string[]
-  berlaku_sampai: string | null; status: 'aktif' | 'segera_berakhir' | 'berakhir'
+  /** Rentang bulan tagihan yang dipotong (lib/masaPotongan) */
+  berlaku_mulai: string | null; berlaku_sampai: string | null; status: StatusMasa
 }
 
 interface PenerimaRow {
@@ -42,7 +46,7 @@ interface PenerimaRow {
   siswa_id: string; siswa_nama: string; inisial: string
   kelas_nama: string; kelas_warna: string | null
   jenis_potongan: 'persen' | 'nominal'; persen: number | null; nominal: number | null
-  berlaku_sampai: string | null; status: 'aktif' | 'segera_berakhir' | 'berakhir'
+  berlaku_sampai: string | null; status: StatusMasa
 }
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
@@ -52,22 +56,26 @@ const getInisial = (nama: string) => {
   return p.length >= 2 ? (p[0][0] + p[1][0]).toUpperCase() : nama.slice(0, 2).toUpperCase()
 }
 
-/** Hari dari hari ini (WIB) sampai tanggal berakhirnya; 0 = berakhir hari ini, minus = sudah lewat */
-const getDays = (tgl: string): number => {
-  const tanggalUTC = (iso: string) => Date.UTC(+iso.slice(0, 4), +iso.slice(5, 7) - 1, +iso.slice(8, 10))
-  return Math.round((tanggalUTC(tgl) - tanggalUTC(tanggalWIB(new Date()))) / 86400000)
-}
-
-/** Sama dengan penerbitan: potongan masih berlaku sampai akhir tanggal berakhirnya (WIB) */
-const getStatus = (tgl: string | null): 'aktif' | 'segera_berakhir' | 'berakhir' => {
-  if (!tgl) return 'aktif'
-  const diff = getDays(tgl)
-  return diff < 0 ? 'berakhir' : diff <= 7 ? 'segera_berakhir' : 'aktif'
-}
+/** Status penerima Program Beasiswa: tanpa bulan mulai (lib/masaPotongan) */
+const getStatus = (tgl: string | null): StatusMasa => statusMasa({ berlaku_mulai: null, berlaku_sampai: tgl }, new Date())
 
 const labelSisaHari = (tgl: string): string => {
-  const hari = getDays(tgl)
+  const hari = hariMenuju(tgl, new Date())
   return hari === 0 ? 'Berakhir hari ini' : `${hari} hari lagi`
+}
+
+const LABEL_STATUS: Record<StatusMasa, string> = {
+  akan_datang: 'Akan datang', aktif: 'Aktif', segera_berakhir: 'Segera berakhir', berakhir: 'Berakhir',
+}
+
+/** Pilihan bulan tagihan di form Potongan personal; nilai yang sudah tersimpan selalu ikut */
+function pilihanBulan(ta: { mulai: string; selesai: string } | null, ...tersimpan: string[]): { nilai: string; label: string }[] {
+  const kini  = bulanWIB(new Date())
+  const geser = (n: number) => { const d = new Date(Date.UTC(kini.tahun, kini.bulan - 1 + n, 1)); return { bulan: d.getUTCMonth() + 1, tahun: d.getUTCFullYear() } }
+  const ada   = tersimpan.filter(Boolean).map(v => bulanDari(`${v}-01`))
+  const urut  = (b: { bulan: number; tahun: number }) => b.tahun * 12 + b.bulan
+  const semua = [...(ta ? [bulanDari(ta.mulai), bulanDari(ta.selesai)] : [geser(-12), geser(12)]), ...ada]
+  return daftarBulan(semua.reduce((a, b) => (urut(b) < urut(a) ? b : a)), semua.reduce((a, b) => (urut(b) > urut(a) ? b : a)))
 }
 
 const fRp = (n: number) => new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR', minimumFractionDigits: 0 }).format(n)
@@ -122,7 +130,9 @@ export default function BeasiswaPage() {
   const [editPotAlasan,  setEditPotAlasan]  = useState('')
   const [editPotJenis,   setEditPotJenis]   = useState<'persen' | 'nominal'>('persen')
   const [editPotBesaran, setEditPotBesaran] = useState('')
-  const [editPotTgl,     setEditPotTgl]     = useState('')
+  // 'YYYY-MM'; '' = sejak awal / tanpa batas
+  const [editPotMulai,   setEditPotMulai]   = useState('')
+  const [editPotSampai,  setEditPotSampai]  = useState('')
   const [editPotKomponen, setEditPotKomponen] = useState<Set<string>>(new Set())
   const [editPotSaving,  setEditPotSaving]  = useState(false)
   const [deletePot,      setDeletePot]      = useState<PotonganRow | null>(null)
@@ -158,7 +168,11 @@ export default function BeasiswaPage() {
   const [ptKomponen,   setPtKomponen]   = useState<Set<string>>(new Set())
   const [ptJenis,      setPtJenis]      = useState<'persen' | 'nominal'>('persen')
   const [ptBesaran,    setPtBesaran]    = useState('')
-  const [ptGlobal,     setPtGlobal]     = useState('')
+  // Rentang bulan tagihan untuk semua siswa di form; 'YYYY-MM', '' = sejak awal / tanpa batas
+  const [ptMulai,      setPtMulai]      = useState(() => pilihanBulanWIB(new Date()))
+  const [ptSampai,     setPtSampai]     = useState('')
+  // Tahun ajaran aktif — rentang pilihan bulan
+  const [taAktif,      setTaAktif]      = useState<{ mulai: string; selesai: string } | null>(null)
   const [ptFilter,     setPtFilter]     = useState('Semua')
   const [ptSearchQ,    setPtSearchQ]    = useState('')
   const [ptError,      setPtError]      = useState('')
@@ -213,12 +227,12 @@ export default function BeasiswaPage() {
     const ovMap = new Map(overrides.map(o => [o.id, o]))
 
     type RawRow = {
-      id: string; beasiswa_id: string; berlaku_sampai: string | null
+      id: string; beasiswa_id: string; berlaku_mulai: string | null; berlaku_sampai: string | null
       siswa: { id: string; nama: string; kelas: { nama: string; jenjang: string; warna: string | null } | null } | null
     }
     const { data: rows } = await ambilPerPotong<RawRow>(overrides.map(o => o.id), (ids, dari, sampai) => supabase
       .from('beasiswa_siswa')
-      .select('id, beasiswa_id, berlaku_sampai, siswa:siswa_id(id, nama, kelas:kelas_id(nama, jenjang, warna))')
+      .select('id, beasiswa_id, berlaku_mulai, berlaku_sampai, siswa:siswa_id(id, nama, kelas:kelas_id(nama, jenjang, warna))')
       .in('beasiswa_id', ids)
       .order('id').range(dari, sampai))
 
@@ -230,7 +244,7 @@ export default function BeasiswaPage() {
         kelas_nama: r.siswa!.kelas?.nama ?? '—', kelas_warna: r.siswa!.kelas?.warna ?? null,
         alasan: ov.keterangan, jenis_potongan: ov.jenis_potongan, persen: ov.persen, nominal: ov.nominal,
         komponen_ids: ov.beasiswa_komponen.map(bk => bk.komponen_id),
-        berlaku_sampai: r.berlaku_sampai, status: getStatus(r.berlaku_sampai),
+        berlaku_mulai: r.berlaku_mulai, berlaku_sampai: r.berlaku_sampai, status: statusMasa(r, new Date()),
       }
     }))
   }, [])
@@ -282,10 +296,13 @@ export default function BeasiswaPage() {
       if (!sid) return
       setSekolahId(sid)
 
-      const [{ data: komps }, { data: kelas }] = await Promise.all([
+      const [{ data: komps }, { data: kelas }, { data: ta }] = await Promise.all([
         supabase.from('komponen_tagihan').select('id, nama, kelas_warna').eq('sekolah_id', sid).order('nama').limit(100),
         supabase.from('kelas').select('id, nama, jenjang, warna').eq('sekolah_id', sid).order('jenjang').limit(100),
+        supabase.from('tahun_ajaran').select('tanggal_mulai, tanggal_selesai').eq('sekolah_id', sid).eq('is_aktif', true).limit(1).maybeSingle(),
       ])
+      const taRow = ta as { tanggal_mulai: string; tanggal_selesai: string } | null
+      if (taRow) setTaAktif({ mulai: `${pilihanBulanWIB(new Date(taRow.tanggal_mulai))}-01`, selesai: `${pilihanBulanWIB(new Date(taRow.tanggal_selesai))}-01` })
       const kompArr = ((komps ?? []) as Array<{ id: string; nama: string; kelas_warna: string | null }>)
         .map(k => ({ id: k.id, nama: k.nama, warna: k.kelas_warna ?? '#1A2C4E' }))
       setKomponenList(kompArr)
@@ -461,7 +478,8 @@ export default function BeasiswaPage() {
     setEditPotAlasan(r.alasan ?? '')
     setEditPotJenis(r.jenis_potongan)
     setEditPotBesaran(r.jenis_potongan === 'persen' ? String(r.persen ?? 0) : String(r.nominal ?? 0))
-    setEditPotTgl(r.berlaku_sampai ?? '')
+    setEditPotMulai(pilihanDari(r.berlaku_mulai))
+    setEditPotSampai(pilihanDari(r.berlaku_sampai))
     setEditPotKomponen(new Set(r.komponen_ids))
     setPotError('')
     setEditPot(r)
@@ -469,8 +487,14 @@ export default function BeasiswaPage() {
 
   const saveEditPot = async () => {
     if (!editPot || galatBesaran(editPotJenis, editPotBesaran) || editPotKomponen.size === 0) return
+    if (editPotMulai && editPotSampai && editPotMulai > editPotSampai) { setPotError('Bulan mulai tidak boleh sesudah bulan terakhir.'); return }
     setEditPotSaving(true)
     setPotError('')
+    // Bulan yang tidak diganti mempertahankan tanggal aslinya (data lama bisa bertanggal di tengah bulan)
+    const masa = {
+      berlaku_mulai:  editPotMulai  === pilihanDari(editPot.berlaku_mulai)  ? editPot.berlaku_mulai  : mulaiDariPilihan(editPotMulai),
+      berlaku_sampai: editPotSampai === pilihanDari(editPot.berlaku_sampai) ? editPot.berlaku_sampai : sampaiDariPilihan(editPotSampai),
+    }
     const isian = {
       keterangan:     editPotAlasan.trim() || null,
       jenis_potongan: editPotJenis,
@@ -509,7 +533,7 @@ export default function BeasiswaPage() {
       }
 
       const { error: eSiswa } = await supabase.from('beasiswa_siswa')
-        .update({ beasiswa_id: beasiswaId, berlaku_sampai: editPotTgl || null }).eq('id', editPot.id)
+        .update({ beasiswa_id: beasiswaId, ...masa }).eq('id', editPot.id)
       if (eSiswa) throw new Error('Gagal menyimpan potongan siswa ini.')
       potonganBaru = null
 
@@ -589,7 +613,8 @@ export default function BeasiswaPage() {
     setTimeout(() => {
       setPtShowForm(false); setPtClosing(false)
       setPtJenjang(''); setPtSearch(''); setPtResults([]); setPtRows([])
-      setPtAlasan(''); setPtJenis('persen'); setPtBesaran(''); setPtGlobal(''); setPtError('')
+      setPtAlasan(''); setPtJenis('persen'); setPtBesaran(''); setPtError('')
+      setPtMulai(pilihanBulanWIB(new Date())); setPtSampai('')
       // Mulai kosong: potongan rupiah dikurangkan dari TIAP komponen yang tercentang, jadi
       // semua tercentang di awal mudah ikut memotong SPP dan komponen lain (1 Des 2026)
       setPtKomponen(new Set())
@@ -613,8 +638,10 @@ export default function BeasiswaPage() {
   // satu siswa ikut mengubah/menghapus siswa lain di form yang sama.
   const savePt = async () => {
     if (ptRows.length === 0 || ptKomponen.size === 0 || galatBesaran(ptJenis, ptBesaran)) return
+    if (ptMulai && ptSampai && ptMulai > ptSampai) { setPtError('Bulan mulai tidak boleh sesudah bulan terakhir.'); return }
     setPtSaving(true)
     setPtError('')
+    const masa = { berlaku_mulai: mulaiDariPilihan(ptMulai), berlaku_sampai: sampaiDariPilihan(ptSampai) }
     const isian = {
       sekolah_id: sekolahId, jenis: 'override', keterangan: ptAlasan.trim() || null,
       jenis_potongan: ptJenis,
@@ -631,7 +658,7 @@ export default function BeasiswaPage() {
         .insert(komponenIds.map(kid => ({ beasiswa_id: potId, komponen_id: kid })))
       const { error: eSiswa } = eKomp
         ? { error: eKomp }
-        : await supabase.from('beasiswa_siswa').insert({ beasiswa_id: potId, siswa_id: r.siswa.id, berlaku_sampai: r.berlaku_sampai || null })
+        : await supabase.from('beasiswa_siswa').insert({ beasiswa_id: potId, siswa_id: r.siswa.id, ...masa })
       if (eKomp || eSiswa) { await hapusPotongan(potId); return false }
       return true
     }
@@ -660,7 +687,7 @@ export default function BeasiswaPage() {
   })
 
   const filteredPot = potonganList.filter(r => {
-    const fs = ptFilter === 'Semua' || (ptFilter === 'Aktif' && r.status === 'aktif') || (ptFilter === 'Segera berakhir' && r.status === 'segera_berakhir') || (ptFilter === 'Berakhir' && r.status === 'berakhir')
+    const fs = ptFilter === 'Semua' || (ptFilter === 'Akan datang' && r.status === 'akan_datang') || (ptFilter === 'Aktif' && r.status === 'aktif') || (ptFilter === 'Segera berakhir' && r.status === 'segera_berakhir') || (ptFilter === 'Berakhir' && r.status === 'berakhir')
     return fs && (!ptSearchQ || r.siswa_nama.toLowerCase().includes(ptSearchQ.toLowerCase()))
   })
 
@@ -961,24 +988,20 @@ export default function BeasiswaPage() {
                   <KomponenSelector label="Komponen yang dipotong" list={komponenList} selected={ptKomponen} onChange={setPtKomponen} />
                   <div style={sDivider} />
                   <JenisRow jenis={ptJenis} besaran={ptBesaran} onJenis={setPtJenis} onBesaran={setPtBesaran} />
+                  <div style={sDivider} />
+                  <RentangBulan idAwal="pt" mulai={ptMulai} sampai={ptSampai} onMulai={v => { setPtMulai(v); setPtError('') }} onSampai={v => { setPtSampai(v); setPtError('') }}
+                    pilihan={pilihanBulan(taAktif, ptMulai, ptSampai)} />
                   {ptRows.length > 0 && (
                     <>
                       <div style={sDivider} />
                       <div style={{ display: 'flex', alignItems: 'flex-end', justifyContent: 'space-between', marginBottom: '0.6rem' }}>
                         <div>
-                          <div style={{ fontWeight: 700, fontSize: '0.9rem', color: '#1A2C4E' }}>Siswa &amp; tanggal berakhir</div>
+                          <div style={{ fontWeight: 700, fontSize: '0.9rem', color: '#1A2C4E' }}>Siswa</div>
                           <div style={{ fontSize: '0.78rem', color: '#64748B', display: 'flex', alignItems: 'center', gap: 4 }}><Users size={12} /> {ptRows.length} siswa dipilih</div>
-                        </div>
-                        <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
-                          <input type="date" value={ptGlobal} onChange={e => setPtGlobal(e.target.value)} style={{ ...sInp, padding: '0.35rem 0.6rem', fontSize: '0.8rem', width: 150 }} />
-                          <button onClick={() => setPtRows(prev => prev.map(r => ({ ...r, berlaku_sampai: ptGlobal })))}
-                            style={{ background: '#fff', border: '1.5px solid #1A2C4E', color: '#1A2C4E', borderRadius: 8, padding: '0.4rem 0.85rem', fontWeight: 700, fontSize: '0.8rem', cursor: 'pointer', fontFamily: 'inherit', whiteSpace: 'nowrap' }}>
-                            + Samakan Tanggal
-                          </button>
                         </div>
                       </div>
                       <SiswaTable rows={ptRows.map(r => ({ siswa_id: r.siswa.id, nama: r.siswa.nama, kelas_nama: r.siswa.kelas_nama, kelas_warna: r.siswa.kelas_warna, berlaku_sampai: r.berlaku_sampai }))}
-                        onDateChange={(i, v) => setPtRows(prev => prev.map((x, j) => j === i ? { ...x, berlaku_sampai: v } : x))}
+                        tanpaTanggal
                         onRemove={i => setPtRows(prev => prev.filter((_, j) => j !== i))} />
                     </>
                   )}
@@ -1028,7 +1051,7 @@ export default function BeasiswaPage() {
               {/* Stats */}
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem', padding: '1.25rem 1.5rem 0', maxWidth: 440 }}>
                 {[
-                  { label: 'Potongan aktif', val: potonganList.filter(r => r.status !== 'berakhir').length, icon: <Bell size={16} color="#3B82F6" /> },
+                  { label: 'Potongan aktif', val: potonganList.filter(r => r.status === 'aktif' || r.status === 'segera_berakhir').length, icon: <Bell size={16} color="#3B82F6" /> },
                   { label: 'Segera berakhir', val: potonganList.filter(r => r.status === 'segera_berakhir').length, icon: <AlertTriangle size={16} color="#F59E0B" /> },
                 ].map(c => (
                   <div key={c.label} style={{ background: '#F8FAFC', border: '1px solid #E2E8F0', borderRadius: 10, padding: '0.85rem 1rem' }}>
@@ -1043,7 +1066,7 @@ export default function BeasiswaPage() {
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '1rem 1.5rem 0.75rem' }}>
                 <select value={ptFilter} onChange={e => setPtFilter(e.target.value)}
                   style={{ background: '#F8FAFC', border: '1px solid #E2E8F0', borderRadius: 8, padding: '0.45rem 0.9rem', fontSize: '0.85rem', fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit', color: '#1A2C4E' }}>
-                  {['Semua', 'Aktif', 'Segera berakhir', 'Berakhir'].map(f => <option key={f}>{f}</option>)}
+                  {['Semua', 'Akan datang', 'Aktif', 'Segera berakhir', 'Berakhir'].map(f => <option key={f}>{f}</option>)}
                 </select>
                 <div style={{ position: 'relative' }}>
                   <Search size={14} style={{ position: 'absolute', left: '0.75rem', top: '50%', transform: 'translateY(-50%)', color: '#94A3B8' }} />
@@ -1067,6 +1090,7 @@ export default function BeasiswaPage() {
                           <div>
                             <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
                               <span style={{ fontWeight: 600, color: '#1A2C4E' }}>{r.siswa_nama}</span>
+{r.status === 'akan_datang'     && <span style={{ background: '#DBEAFE', color: '#1D4ED8', fontSize: '0.68rem', fontWeight: 700, padding: '1px 8px', borderRadius: 20 }}>Akan datang</span>}
                               {r.status === 'aktif'           && <span style={{ background: '#DCFCE7', color: '#15803D', fontSize: '0.68rem', fontWeight: 700, padding: '1px 8px', borderRadius: 20 }}>Aktif</span>}
                               {r.status === 'segera_berakhir' && <span style={{ background: '#FEF3C7', color: '#D97706', fontSize: '0.68rem', fontWeight: 700, padding: '1px 8px', borderRadius: 20 }}>⏱ {labelSisaHari(r.berlaku_sampai!)}</span>}
                               {r.status === 'berakhir'        && <span style={{ background: '#FEE2E2', color: '#DC2626', fontSize: '0.68rem', fontWeight: 700, padding: '1px 8px', borderRadius: 20 }}>Berakhir</span>}
@@ -1077,7 +1101,7 @@ export default function BeasiswaPage() {
                       </td>
                       <td style={{ padding: '0.75rem 1rem' }}>
                         <div style={{ fontWeight: 700, color: '#1A2C4E' }}>{r.jenis_potongan === 'persen' ? `${r.persen ?? 0}%` : fRp(r.nominal ?? 0)}</div>
-                        {r.berlaku_sampai && <div style={{ fontSize: '0.75rem', color: '#94A3B8' }}>{fTgl(r.berlaku_sampai)}</div>}
+                        <div style={{ fontSize: '0.75rem', color: '#94A3B8' }}>{labelMasa(r)}</div>
                       </td>
                       <td style={{ padding: '0.75rem 1rem' }}>
                         <BadgeKomponen list={komponenDipotong(r.komponen_ids)} />
@@ -1271,8 +1295,8 @@ export default function BeasiswaPage() {
               { label: 'Alasan', val: detailPot.alasan ?? '—' },
               { label: 'Potongan', val: detailPot.jenis_potongan === 'persen' ? `${detailPot.persen ?? 0}%` : fRp(detailPot.nominal ?? 0) },
               { label: 'Komponen', val: komponenDipotong(detailPot.komponen_ids).map(k => k.nama).join(', ') || '—' },
-              { label: 'Berlaku sampai', val: detailPot.berlaku_sampai ? fTgl(detailPot.berlaku_sampai) : 'Tidak ada batas' },
-              { label: 'Status', val: detailPot.status === 'aktif' ? 'Aktif' : detailPot.status === 'segera_berakhir' ? 'Segera berakhir' : 'Berakhir' },
+              { label: 'Bulan tagihan', val: labelMasa(detailPot) },
+              { label: 'Status', val: LABEL_STATUS[detailPot.status] },
             ].map(item => (
               <div key={item.label} style={{ display: 'flex', justifyContent: 'space-between', padding: '0.5rem 0', borderBottom: '1px solid #F1F5F9' }}>
                 <span style={{ fontSize: '0.83rem', color: '#64748B' }}>{item.label}</span>
@@ -1301,7 +1325,7 @@ export default function BeasiswaPage() {
               { label: 'Program', val: detailPenerima.program_nama },
               { label: 'Potongan', val: detailPenerima.jenis_potongan === 'persen' ? `${detailPenerima.persen ?? 0}%` : fRp(detailPenerima.nominal ?? 0) },
               { label: 'Berlaku sampai', val: detailPenerima.berlaku_sampai ? fTgl(detailPenerima.berlaku_sampai) : 'Tidak ada batas' },
-              { label: 'Status', val: detailPenerima.status === 'aktif' ? 'Aktif' : detailPenerima.status === 'segera_berakhir' ? 'Segera berakhir' : 'Berakhir' },
+              { label: 'Status', val: LABEL_STATUS[detailPenerima.status] },
             ].map(item => (
               <div key={item.label} style={{ display: 'flex', justifyContent: 'space-between', padding: '0.5rem 0', borderBottom: '1px solid #F1F5F9' }}>
                 <span style={{ fontSize: '0.83rem', color: '#64748B' }}>{item.label}</span>
@@ -1380,11 +1404,9 @@ export default function BeasiswaPage() {
             <KomponenSelector label="Komponen yang dipotong" list={komponenList} selected={editPotKomponen} onChange={setEditPotKomponen} />
             <div style={sDivider} />
             <JenisRow jenis={editPotJenis} besaran={editPotBesaran} onJenis={setEditPotJenis} onBesaran={setEditPotBesaran} />
-            <div style={{ marginTop: '1.25rem' }}>
-              <label style={sLbl}>Berlaku sampai</label>
-              <input type="date" value={editPotTgl} onChange={e => setEditPotTgl(e.target.value)} style={sInp} />
-              <div style={{ fontSize: '0.78rem', color: '#94A3B8', marginTop: '0.4rem' }}>Kosongkan jika tidak ada batas waktu</div>
-            </div>
+            <div style={sDivider} />
+            <RentangBulan idAwal="edit-pot" mulai={editPotMulai} sampai={editPotSampai} onMulai={v => { setEditPotMulai(v); setPotError('') }} onSampai={v => { setEditPotSampai(v); setPotError('') }}
+              pilihan={pilihanBulan(taAktif, editPotMulai, editPotSampai)} />
             {potError && <div style={{ ...sErrorBox, marginTop: '1.25rem' }}>{potError}</div>}
           </div>
           <div style={{ padding: '1rem 1.5rem', borderTop: '1px solid #F1F5F9', display: 'flex', justifyContent: 'flex-end', gap: '0.75rem' }}>
@@ -1557,10 +1579,46 @@ function SiswaSearchRow({ search, results, onSearch, onAdd }: { search: string; 
   )
 }
 
-function SiswaTable({ rows, onDateChange, onRemove }: {
+/** "Bulan tagihan yang dipotong": dari bulan … sampai bulan … (lib/masaPotongan) */
+function RentangBulan({ idAwal, mulai, sampai, onMulai, onSampai, pilihan }: {
+  idAwal: string; mulai: string; sampai: string
+  onMulai: (v: string) => void; onSampai: (v: string) => void
+  pilihan: { nilai: string; label: string }[]
+}) {
+  const salah = !!mulai && !!sampai && mulai > sampai
+  return (
+    <div style={{ marginBottom: '1.25rem' }}>
+      <div style={{ fontWeight: 700, fontSize: '0.9rem', color: '#1A2C4E', marginBottom: '0.2rem' }}>Bulan tagihan yang dipotong</div>
+      <div style={{ fontSize: '0.78rem', color: '#94A3B8', marginBottom: '0.6rem', lineHeight: 1.5 }}>
+        Hanya tagihan bulan-bulan ini yang dipotong. Bulan yang sudah lewat bisa dipilih untuk siswa pindahan.
+      </div>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '0.75rem' }}>
+        <div>
+          <label htmlFor={`${idAwal}-mulai`} style={sLbl}>Mulai bulan</label>
+          <select id={`${idAwal}-mulai`} value={mulai} onChange={e => onMulai(e.target.value)} style={{ ...sInp, cursor: 'pointer' }}>
+            <option value="">Sejak awal</option>
+            {pilihan.map(b => <option key={b.nilai} value={b.nilai}>{b.label}</option>)}
+          </select>
+        </div>
+        <div>
+          <label htmlFor={`${idAwal}-sampai`} style={sLbl}>Sampai bulan</label>
+          <select id={`${idAwal}-sampai`} value={sampai} onChange={e => onSampai(e.target.value)} style={{ ...sInp, cursor: 'pointer', borderColor: salah ? '#DC2626' : undefined }}>
+            <option value="">Tanpa batas</option>
+            {pilihan.map(b => <option key={b.nilai} value={b.nilai}>{b.label}</option>)}
+          </select>
+        </div>
+      </div>
+      {salah && <div role="alert" style={{ fontSize: '0.78rem', color: '#DC2626', fontWeight: 600, marginTop: '0.4rem' }}>Bulan mulai tidak boleh sesudah bulan terakhir.</div>}
+    </div>
+  )
+}
+
+function SiswaTable({ rows, onDateChange, onRemove, tanpaTanggal = false }: {
   rows: { siswa_id: string; nama: string; kelas_nama: string; kelas_warna: string | null; berlaku_sampai: string }[]
-  onDateChange: (i: number, v: string) => void
+  onDateChange?: (i: number, v: string) => void
   onRemove: (i: number) => void
+  /** Potongan personal: masa berlakunya satu rentang bulan untuk semua siswa */
+  tanpaTanggal?: boolean
 }) {
   return (
     <div style={{ border: '1px solid #E2E8F0', borderRadius: 8, overflow: 'hidden', marginBottom: '1.25rem' }}>
@@ -1569,7 +1627,7 @@ function SiswaTable({ rows, onDateChange, onRemove }: {
           <tr style={{ background: '#1A2C4E', color: '#fff' }}>
             <th style={{ padding: '0.6rem 1rem', textAlign: 'left', fontWeight: 600 }}>Nama</th>
             <th style={{ padding: '0.6rem 0.75rem', textAlign: 'left', fontWeight: 600 }}>Kelas</th>
-            <th style={{ padding: '0.6rem 0.75rem', textAlign: 'left', fontWeight: 600 }}>Berlaku sampai</th>
+            {!tanpaTanggal && <th style={{ padding: '0.6rem 0.75rem', textAlign: 'left', fontWeight: 600 }}>Berlaku sampai</th>}
             <th style={{ width: 40 }} />
           </tr>
         </thead>
@@ -1580,9 +1638,11 @@ function SiswaTable({ rows, onDateChange, onRemove }: {
               <td style={{ padding: '0.55rem 0.75rem' }}>
                 <span style={{ background: r.kelas_warna ?? '#DBEAFE', color: '#ffffff', padding: '2px 8px', borderRadius: 6, fontSize: '0.78rem', fontWeight: 700 }}>{r.kelas_nama}</span>
               </td>
-              <td style={{ padding: '0.55rem 0.75rem' }}>
-                <input type="date" value={r.berlaku_sampai} onChange={e => onDateChange(i, e.target.value)} style={{ ...sInp, padding: '0.3rem 0.5rem', fontSize: '0.8rem' }} />
-              </td>
+              {!tanpaTanggal && (
+                <td style={{ padding: '0.55rem 0.75rem' }}>
+                  <input type="date" value={r.berlaku_sampai} onChange={e => onDateChange?.(i, e.target.value)} style={{ ...sInp, padding: '0.3rem 0.5rem', fontSize: '0.8rem' }} />
+                </td>
+              )}
               <td style={{ padding: '0.55rem 0.5rem' }}>
                 <button onClick={() => onRemove(i)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#94A3B8', display: 'flex' }}><X size={16} /></button>
               </td>

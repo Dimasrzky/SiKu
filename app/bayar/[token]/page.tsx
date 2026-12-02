@@ -1,7 +1,8 @@
 import type { Metadata } from 'next'
 import { notFound } from 'next/navigation'
 import { createServiceClient } from '@/lib/supabase-service'
-import { kunciUnit, rentangRencana, tanggalWIB, unitBayar, type PilihanBayar } from '@/lib/rincianKomponen'
+import { awalBulan, berlakuDiBulan, KOLOM_MASA, type MasaPotongan } from '@/lib/masaPotongan'
+import { kunciUnit, rentangRencana, unitBayar, type PilihanBayar } from '@/lib/rincianKomponen'
 import { muatBuktiMenunggu, muatTertagih, rincianSisa, sisaTagihan, type TagihanBayar } from '@/lib/tagihanTertagih'
 import { adalahTunggakan, belumTiba } from '@/lib/metrikLaporan'
 import { JABATAN } from '@/lib/jabatan'
@@ -100,7 +101,7 @@ export interface Pengajuan {
 type SekolahRow  = { nama: string; no_wa: string | null; yayasan: string | null }
 type StaffRow    = { nama: string; jabatan: string | null; no_wa: string | null; avatar: string | null }
 type RekeningRow = { bank: string; no_rek: string; atas_nama: string }
-type BeasiswaRaw = {
+type BeasiswaRaw = MasaPotongan & {
   beasiswa: {
     nama:           string | null
     keterangan:     string | null
@@ -135,16 +136,15 @@ export default async function BayarPage({ params }: { params: Promise<{ token: s
   const kelasNama = formatKelasNama(siswa?.kelas?.nama ?? '')
 
   const sekarang = new Date()
-  // Tanggal WIB: pukul 00.00–06.59 WIB tanggal UTC masih kemarin
-  const today    = tanggalWIB(sekarang)
   const [{ data: sekolahData }, { data: staffAll }, { data: beasiswaRaw }, { data: rekeningData }, menungguRes, tertagihRes] = await Promise.all([
     supabase.from('sekolah').select('nama, no_wa, yayasan').eq('id', tagihan.sekolah_id).maybeSingle(),
     supabase.from('profiles').select('nama, jabatan, no_wa, avatar').eq('sekolah_id', tagihan.sekolah_id).limit(20),
     supabase
       .from('beasiswa_siswa')
-      .select('beasiswa:beasiswa_id(nama, keterangan, jenis, jenis_potongan, persen, nominal)')
+      .select(`${KOLOM_MASA}, beasiswa:beasiswa_id(nama, keterangan, jenis, jenis_potongan, persen, nominal)`)
       .eq('siswa_id', tagihan.siswa_id)
-      .or(`berlaku_sampai.is.null,berlaku_sampai.gte.${today}`),
+      // Potongan bulan tagihan ini (lib/masaPotongan); bulan mulainya disaring di bawah
+      .or(`berlaku_sampai.is.null,berlaku_sampai.gte.${awalBulan(tagihan.bulan, tagihan.tahun)}`),
     supabase.from('rekening').select('bank, no_rek, atas_nama')
       .eq('sekolah_id', tagihan.sekolah_id).eq('jenis', 'transfer').eq('aktif', true)
       .order('urutan', { ascending: true }).limit(1).maybeSingle(),
@@ -159,7 +159,7 @@ export default async function BayarPage({ params }: { params: Promise<{ token: s
   const staff = staffList.find(s => s.jabatan === JABATAN) ?? staffList[0] ?? null
 
   const badges: BeasiswaBadge[] = ((beasiswaRaw ?? []) as unknown as BeasiswaRaw[])
-    .filter(r => r.beasiswa)
+    .filter(r => r.beasiswa && berlakuDiBulan(r, tagihan.bulan, tagihan.tahun))
     .map(r => {
       const b     = r.beasiswa!
       const nilai = b.jenis_potongan === 'persen' ? `${b.persen ?? 0}%` : `Rp ${(b.nominal ?? 0).toLocaleString('id-ID')}`

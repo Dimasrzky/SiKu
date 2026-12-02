@@ -7,7 +7,8 @@ import { bulanTahunWIB } from './pengingat/waktu'
 import {
   usulanPotongan, type BarisPotongan, type HasilPotongan, type PilihanPotongan, type SaringPotongan,
 } from './potonganSebelumnya'
-import { tagihanBukti, tanggalWIB } from './rincianKomponen'
+import { berlakuDiBulan, KOLOM_MASA, type MasaPotongan } from './masaPotongan'
+import { tagihanBukti } from './rincianKomponen'
 import { labelBulan, SUMBER_INPUT_MANUAL } from './tunggakanAwal'
 
 // Potongan untuk tagihan bulan-bulan sebelumnya (aturannya di lib/potonganSebelumnya) di sisi
@@ -67,23 +68,22 @@ async function muatBaris(db: SupabaseClient, sekolahId: string, saring: SaringPo
     komponen_ids: new Set(b.beasiswa_komponen.map(bk => bk.komponen_id)),
   }]))
 
-  // Potongan yang berlaku hari ini, sama dengan penerbitan dan hitung ulang
-  // Tanggal WIB: pukul 00.00–06.59 WIB tanggal UTC masih kemarin
-  const hariIni = tanggalWIB(new Date())
-  const penerimaRes = await ambilPerPotong<{ siswa_id: string; beasiswa_id: string }>([...beasiswa.keys()], (ids, dari, sampai) => db
+  // Semua penerima: tiap tagihan memakai potongan yang berlaku di bulan tagihannya
+  // (lib/masaPotongan), sama dengan penerbitan dan hitung ulang
+  const penerimaRes = await ambilPerPotong<{ siswa_id: string; beasiswa_id: string } & MasaPotongan>([...beasiswa.keys()], (ids, dari, sampai) => db
     .from('beasiswa_siswa')
-    .select('id, siswa_id, beasiswa_id')
+    .select(`id, siswa_id, beasiswa_id, ${KOLOM_MASA}`)
     .in('beasiswa_id', ids)
-    .or(`berlaku_sampai.is.null,berlaku_sampai.gte.${hariIni}`)
     .order('id').range(dari, sampai))
   if (penerimaRes.error) throw new GalatPotongan('Data penerima potongan gagal dimuat.', 500, penerimaRes.error)
 
   const hanyaSiswa = saring.siswa_ids ? new Set(saring.siswa_ids) : null
-  const perSiswa   = new Map<string, PotonganBeasiswa[]>()
+  type PotonganBermasa = { potongan: PotonganBeasiswa; masa: MasaPotongan }
+  const perSiswa   = new Map<string, PotonganBermasa[]>()
   for (const p of penerimaRes.data) {
     const b = beasiswa.get(p.beasiswa_id)
     if (!b || (hanyaSiswa && !hanyaSiswa.has(p.siswa_id))) continue
-    perSiswa.set(p.siswa_id, [...(perSiswa.get(p.siswa_id) ?? []), b])
+    perSiswa.set(p.siswa_id, [...(perSiswa.get(p.siswa_id) ?? []), { potongan: b, masa: p }])
   }
 
   const tagihanRes = await ambilPerPotong<TagihanRaw>([...perSiswa.keys()], (ids, dari, sampai) => db
@@ -132,8 +132,11 @@ async function muatBaris(db: SupabaseClient, sekolahId: string, saring: SaringPo
 
   const hanyaKomponen = saring.komponen_ids ? new Set(saring.komponen_ids) : null
   const baris = tagihan.flatMap((t): BarisServer[] => {
-    const bayar = pembayaran.get(t.id) ?? []
-    const { utuh, usulan } = usulanPotongan(t.total_nominal, t.tagihan_item ?? [], bayar, perSiswa.get(t.siswa_id) ?? [])
+    const bayar  = pembayaran.get(t.id) ?? []
+    const berlaku = (perSiswa.get(t.siswa_id) ?? []).filter(p => berlakuDiBulan(p.masa, t.bulan, t.tahun))
+    const { utuh, usulan } = usulanPotongan(t.total_nominal, t.tagihan_item ?? [], bayar, berlaku.map(p => p.potongan))
+    // Komponen yang dipotong potongan berentang bulan: bendahara sudah memilih bulannya sendiri
+    const dariRentang = new Set(berlaku.filter(p => p.masa.berlaku_mulai).flatMap(p => [...p.potongan.komponen_ids]))
     const terkunci = adaBukti.has(t.id) ? 'Ada bukti transfer yang menunggu verifikasi'
       : adaTrx.has(t.id) ? 'Wali sedang membayar online'
       : !utuh ? (bayar.length > 0 ? 'Pembayarannya belum tercatat per komponen' : 'Rincian tagihannya tidak sama dengan totalnya')
@@ -147,6 +150,7 @@ async function muatBaris(db: SupabaseClient, sekolahId: string, saring: SaringPo
         nama_komponen: u.item.nama_komponen, jenis: u.item.komponen?.jenis ?? '',
         harga: u.item.nominal - u.item.potongan, hargaBaru: u.item.nominal - u.potongan,
         terbayar: u.terbayar, terkunci,
+        dariRentang: dariRentang.has(u.item.komponen_id ?? ''),
         potonganLama: u.item.potongan, potonganBaru: u.potongan, totalLama: t.total_nominal,
       }))
   })
@@ -236,7 +240,7 @@ export async function periksaPotonganSebelumnya(
         tagihan_item_id: b.tagihan_item_id, tagihan_id: b.tagihan_id, siswa_id: b.siswa_id,
         siswa_nama: b.siswa_nama, kelas_nama: b.kelas_nama, bulan: b.bulan, tahun: b.tahun,
         nama_komponen: b.nama_komponen, jenis: b.jenis, harga: b.harga, hargaBaru: b.hargaBaru,
-        terbayar: b.terbayar, terkunci: b.terkunci,
+        terbayar: b.terbayar, terkunci: b.terkunci, dariRentang: b.dariRentang,
       })),
       error: null,
     }

@@ -6,7 +6,7 @@ import { Search, AlertTriangle, Eye, X, ClipboardList, GraduationCap, CheckCircl
 import Image from 'next/image'
 import { supabase } from '@/lib/supabase'
 import { polaIlike } from '@/lib/polaCari'
-import { tanggalWIB } from '@/lib/rincianKomponen'
+import { awalBulan, berlakuDiBulan, KOLOM_MASA } from '@/lib/masaPotongan'
 import { ambilPerPotong, ambilSemua } from '@/lib/ambilSemua'
 import {
   komponenSaatTiba, type BulanDiMuka, type DataDiMuka, type PembayaranDiMuka, type SimpanDiMuka,
@@ -131,7 +131,7 @@ type RiwayatRow        = { siswa_id: string; bulan: number; tahun: number; tagih
 type TunggakanRaw      = { id: string; siswa_id: string; status: string; bulan: number; tahun: number; jatuh_tempo: string | null; total_nominal: number; payment_token: string | null; siswa: { status: string | null } | null }
 /** Tagihan siswa yang belum lunas beserta sisanya, bahan lib/tagihanTertagih */
 type TagihanSiswaSisa  = TagihanSisa & { payment_token: string | null }
-type BeasiswaSiswaRaw  = { siswa_id: string; beasiswa: { jenis_potongan: 'persen' | 'nominal'; persen: number | null; nominal: number | null; beasiswa_komponen: { komponen_id: string }[] } | null }
+type BeasiswaSiswaRaw  = { siswa_id: string; berlaku_mulai: string | null; berlaku_sampai: string | null; beasiswa: { jenis_potongan: 'persen' | 'nominal'; persen: number | null; nominal: number | null; beasiswa_komponen: { komponen_id: string }[] } | null }
 type IndividuSiswaRaw  = { siswa_id: string; komponen_id: string; nominal: number; komponen: { nama: string; jenis: string } | null }
 type PaketNominalRaw   = { paket_kelas: { kelas_id: string }[]; paket_komponen: { komponen_id: string; nominal: number; komponen: { jenis: string } | null }[] }
 type CatatSiswaResult  = { id: string; nama: string; nis: string | null; no_wa: string | null; nama_wali: string | null; kelas: { id: string; nama: string; warna: string } | null }
@@ -390,16 +390,15 @@ function TagihanAktifContent() {
     // yang diminta membukanya lagi (susulanTagihanLunas).
     const sasaran  = rows.filter(r => bolehDihitungUlang({ bulan, tahun, status: r.status }, bulan, tahun))
     const siswaIds = rows.map(r => r.siswa?.id).filter(Boolean) as string[]
-    // Tanggal WIB: pukul 00.00–06.59 WIB tanggal UTC masih kemarin
-    const today    = tanggalWIB(new Date())
 
     // Daftar siswa dipecah per potongan: ratusan id dalam satu URL ditolak server
     const [bsRes, individuRes, paketRes, bayarRes, buktiRes] = await Promise.all([
       ambilPerPotong<BeasiswaSiswaRaw>(siswaIds, (ids, dari, sampai) => supabase
         .from('beasiswa_siswa')
-        .select('siswa_id, beasiswa:beasiswa_id(jenis_potongan, persen, nominal, beasiswa_komponen(komponen_id))')
+        .select(`siswa_id, ${KOLOM_MASA}, beasiswa:beasiswa_id(jenis_potongan, persen, nominal, beasiswa_komponen(komponen_id))`)
         .in('siswa_id', ids)
-        .or(`berlaku_sampai.is.null,berlaku_sampai.gte.${today}`)
+        // Potongan bulan tagihan ini (lib/masaPotongan); bulan mulainya disaring di bawah
+        .or(`berlaku_sampai.is.null,berlaku_sampai.gte.${awalBulan(bulan, tahun)}`)
         .order('id')
         .range(dari, sampai)),
       ambilPerPotong<IndividuSiswaRaw>(siswaIds, (ids, dari, sampai) => supabase
@@ -447,7 +446,7 @@ function TagihanAktifContent() {
 
     const siswaBeasiswaMap = new Map<string, PotonganBeasiswa[]>()
     for (const row of bsRes.data) {
-      if (!row.beasiswa) continue
+      if (!row.beasiswa || !berlakuDiBulan(row, bulan, tahun)) continue
       const list = siswaBeasiswaMap.get(row.siswa_id) ?? []
       list.push({ jenis_potongan: row.beasiswa.jenis_potongan, persen: row.beasiswa.persen, nominal: row.beasiswa.nominal, komponen_ids: new Set(row.beasiswa.beasiswa_komponen.map(bk => bk.komponen_id)) })
       siswaBeasiswaMap.set(row.siswa_id, list)
@@ -1096,13 +1095,12 @@ function TagihanAktifContent() {
     setDetailPaketNama('')
     setDetailLoading(true)
     setShowDetailModal(true)
-    const today = tanggalWIB(new Date())
     const [{ data: bsData }, { data: itemData }, { data: paketData }, { data: tunggakanData }] = await Promise.all([
       supabase
         .from('beasiswa_siswa')
-        .select('beasiswa:beasiswa_id(nama, jenis, keterangan, jenis_potongan, persen, nominal)')
+        .select(`${KOLOM_MASA}, beasiswa:beasiswa_id(nama, jenis, keterangan, jenis_potongan, persen, nominal)`)
         .eq('siswa_id', t.siswa_id)
-        .or(`berlaku_sampai.is.null,berlaku_sampai.gte.${today}`),
+        .or(`berlaku_sampai.is.null,berlaku_sampai.gte.${awalBulan(bulanIni, tahunIni)}`),
       supabase
         .from('tagihan_item')
         .select('id, komponen_id, nama_komponen, nominal, potongan, komponen:komponen_id(jenis)')
@@ -1123,8 +1121,10 @@ function TagihanAktifContent() {
         .neq('id', t.tagihan_id)
         .limit(240),
     ])
-    type BsRaw = { beasiswa: DetailBeasiswaRow | null }
-    setDetailBeasiswa(((bsData ?? []) as unknown as BsRaw[]).map(r => r.beasiswa).filter((b): b is DetailBeasiswaRow => b !== null))
+    type BsRaw = { berlaku_mulai: string | null; berlaku_sampai: string | null; beasiswa: DetailBeasiswaRow | null }
+    setDetailBeasiswa(((bsData ?? []) as unknown as BsRaw[])
+      .filter(r => berlakuDiBulan(r, bulanIni, tahunIni))
+      .map(r => r.beasiswa).filter((b): b is DetailBeasiswaRow => b !== null))
 
     // Rincian = snapshot tagihan_item apa adanya. Komponen individu yang ditambahkan
     // setelah tagihan terbit dicatat ke snapshot oleh /api/recalculate-tagihan (hanya

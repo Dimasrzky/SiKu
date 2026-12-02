@@ -11,7 +11,8 @@ import {
   TA_PERIODE_SELECT, type PeriodeTahunAjaran,
 } from '@/lib/komponenTagihan'
 import { bulanTahunWIB } from '@/lib/pengingat/waktu'
-import { komponenTerbayarPenuh, tagihanBukti, tanggalWIB } from '@/lib/rincianKomponen'
+import { berlakuDiBulan, KOLOM_MASA, type MasaPotongan } from '@/lib/masaPotongan'
+import { komponenTerbayarPenuh, tagihanBukti } from '@/lib/rincianKomponen'
 import { createServiceClient } from '@/lib/supabase-service'
 
 // Menerbitkan tagihan, membaca seluruh tagihan sekolah, lalu menulis koreksinya — bisa
@@ -42,6 +43,7 @@ type TagihanRaw = {
 }
 type BeasiswaRaw = {
   siswa_id:       string
+  berlaku_mulai:  string | null
   berlaku_sampai: string | null
   beasiswa: {
     jenis_potongan: 'persen' | 'nominal'
@@ -268,14 +270,12 @@ async function recalculateAll(db: SupabaseClient, sid: string): Promise<number> 
   const siswaIds = [...new Set([...sasaran, ...lunasIni, ...lama].map(r => r.siswa?.id).filter(Boolean) as string[])]
   if (siswaIds.length === 0) return 0
 
-  // Tanpa saringan tanggal: bulan berjalan memakai beasiswa yang berlaku hari ini, tagihan
-  // bulan lalu memakai yang masih berlaku pada bulan tagihannya
-  // Tanggal WIB: pukul 00.00–06.59 WIB tanggal UTC masih kemarin
-  const today = tanggalWIB(new Date())
+  // Tanpa saringan tanggal: tiap tagihan memakai potongan yang berlaku di bulan tagihannya
+  // (lib/masaPotongan)
   const [bsRes, individuRes] = await Promise.all([
     ambilPerPotong<BeasiswaRaw>(siswaIds, (ids, dari, sampai) => db
       .from('beasiswa_siswa')
-      .select('siswa_id, berlaku_sampai, beasiswa:beasiswa_id(jenis_potongan, persen, nominal, beasiswa_komponen(komponen_id))')
+      .select(`siswa_id, ${KOLOM_MASA}, beasiswa:beasiswa_id(jenis_potongan, persen, nominal, beasiswa_komponen(komponen_id))`)
       .in('siswa_id', ids)
       .order('id').range(dari, sampai)),
     ambilPerPotong<IndividuRaw>(siswaIds, (ids, dari, sampai) => db
@@ -310,8 +310,8 @@ async function recalculateAll(db: SupabaseClient, sid: string): Promise<number> 
   const pembayaranTagihan = new Map<string, PembayaranRaw[]>()
   for (const p of bayarRes.data) pembayaranTagihan.set(p.tagihan_id, [...(pembayaranTagihan.get(p.tagihan_id) ?? []), p])
 
-  // siswa_id → beasiswa list, beserta batas berlakunya ('YYYY-MM-DD', null = tanpa batas)
-  type BeasiswaBerlaku = PotonganBeasiswa & { berlaku_sampai: string | null }
+  // siswa_id → beasiswa list, beserta masa berlakunya (lib/masaPotongan)
+  type BeasiswaBerlaku = PotonganBeasiswa & { masa: MasaPotongan }
   const beasiswaSiswa = new Map<string, BeasiswaBerlaku[]>()
   for (const row of bsRes.data) {
     if (!row.beasiswa) continue
@@ -321,13 +321,13 @@ async function recalculateAll(db: SupabaseClient, sid: string): Promise<number> 
       persen:         row.beasiswa.persen,
       nominal:        row.beasiswa.nominal,
       komponen_ids:   new Set(row.beasiswa.beasiswa_komponen.map(bk => bk.komponen_id)),
-      berlaku_sampai: row.berlaku_sampai,
+      masa:           { berlaku_mulai: row.berlaku_mulai, berlaku_sampai: row.berlaku_sampai },
     })
     beasiswaSiswa.set(row.siswa_id, list)
   }
-  /** Beasiswa siswa yang masih berlaku pada tanggal itu ('YYYY-MM-DD') */
-  const beasiswaPada = (siswaId: string, tanggal: string): PotonganBeasiswa[] =>
-    (beasiswaSiswa.get(siswaId) ?? []).filter(b => !b.berlaku_sampai || b.berlaku_sampai >= tanggal)
+  /** Beasiswa siswa yang berlaku di bulan tagihan itu */
+  const beasiswaPada = (siswaId: string, r: { bulan: number; tahun: number }): PotonganBeasiswa[] =>
+    (beasiswaSiswa.get(siswaId) ?? []).filter(b => berlakuDiBulan(b.masa, r.bulan, r.tahun))
 
   // siswa_id → individu list
   const siswaIndividuMap = new Map<string, IndividuSiswa[]>()
@@ -353,7 +353,7 @@ async function recalculateAll(db: SupabaseClient, sid: string): Promise<number> 
       individu: siswaIndividuMap.get(siswaId) ?? [],
       saatTiba: saatTiba(r),
       paket:    kelasKompList.get(r.siswa?.kelas?.id ?? '') ?? [],
-      beasiswa: beasiswaPada(siswaId, today),
+      beasiswa: beasiswaPada(siswaId, r),
       ta, riwayat,
       rapikan:  r.status === 'belum_bayar' && !adaPembayaran.has(r.id),
     })
@@ -373,7 +373,7 @@ async function recalculateAll(db: SupabaseClient, sid: string): Promise<number> 
       pembayaran: pembayaranTagihan.get(r.id) ?? [],
       individu:   siswaIndividuMap.get(siswaId) ?? [],
       saatTiba:   saatTiba(r),
-      beasiswa:   beasiswaPada(siswaId, today),
+      beasiswa:   beasiswaPada(siswaId, r),
       ta, riwayat,
     })
     if (!susulanLunas) continue
@@ -484,7 +484,7 @@ async function recalculateAll(db: SupabaseClient, sid: string): Promise<number> 
       rincian:  items,
       individu: siswaIndividuMap.get(siswaId) ?? [],
       paket:    kelasKompList.get(r.siswa?.kelas?.id ?? '') ?? [],
-      beasiswa: beasiswaPada(siswaId, `${r.tahun}-${String(r.bulan).padStart(2, '0')}-01`),
+      beasiswa: beasiswaPada(siswaId, r),
       ta, riwayat,
     })
     if (!hasil) continue
