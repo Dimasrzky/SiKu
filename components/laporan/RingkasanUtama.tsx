@@ -118,7 +118,6 @@ export const KartuRingkasanUtama = ({ ringkasan, pemasukan, diMuka, tahunSebelum
           <div style={{ ...sNilaiMetrik, ...sGarisBawah }}>{fmt(ringkasan.tunggakanBerjalan)}</div>
           <div style={{ marginTop: '0.85rem' }}>
             <BarisRincian warna={WARNA.hijau} label="Belum jatuh tempo" nilai={ringkasan.akanMasuk} />
-            <div style={{ ...sKetMetrik, fontSize: '0.85rem', paddingLeft: 'calc(6px + 0.45rem)' }}>Di luar total tunggakan</div>
           </div>
           {tahunSebelumnya > 0 && (
             <div style={{ ...sKetMetrik, marginTop: '0.75rem', paddingTop: '0.6rem', borderTop: `1px solid ${WARNA.garis}`, lineHeight: 1.45 }}>

@@ -148,14 +148,17 @@ function selTabel(kolom: number, jumlahKolom: number, adaGaris: boolean, vertika
  * tunggakan bulan-bulan sebelumnya yang masih belum dibayar, bagian hijau = yang
  * sudah terbayar, bagian kuning = sisanya. Tabel dan tooltip memisahkan tagihan bulan
  * itu dari tunggakan lamanya.
+ *
+ * Grafik dan tabel dimulai dari bulan pertama yang bertagihan (keputusan user 2 Des 2026,
+ * Laporan utama dan Jenjang): bulan-bulan sebelum sekolah memakai SiKu tidak ditampilkan.
+ * Bulan kosong sesudahnya tetap tampil — bulan itu memang sudah berjalan.
  */
 export function TrenTagihanChart({ data, ringkasAwalPakai = false, judul }: {
   data: TitikTren[]
   /**
-   * Untuk sekolah yang baru mulai; hanya dinyalakan di halaman Laporan utama.
-   * - Tabel: dimulai dari bulan pertama bertagihan (bulan awal pakai), berapa pun rentangnya.
-   * - Grafik: kalau rentang dari bulan awal pakai sampai bulan terakhir paling lama 5 bulan,
-   *   hanya memuat 5 bulan mulai dari bulan awal pakai.
+   * Untuk sekolah yang baru mulai; hanya dinyalakan di halaman Laporan utama. Kalau
+   * rentang dari bulan awal pakai sampai bulan terakhir paling lama 5 bulan, grafik
+   * memuat 5 slot: bulan-bulan itu ditambah bulan depan yang belum berjalan.
    */
   ringkasAwalPakai?: boolean
   /** Laporan utama: grafik tampil dalam KartuTab berjudul ini. Tanpa judul (halaman
@@ -189,16 +192,17 @@ export function TrenTagihanChart({ data, ringkasAwalPakai = false, judul }: {
   const adaData = data.some(d => d.tagihan > 0)
   const maks    = batasSumbu(Math.max(0, ...data.map(d => d.tagihan)))
 
-  // Tampilan ringkas: batang pertama sekolah baru tidak terhimpit di antara bulan-bulan
-  // kosong sebelum mereka memakai SiKu. Syaratnya rentang, bukan jumlah batang, supaya
-  // semua batang pasti masuk ke 5 slot.
+  // Bulan-bulan kosong sebelum sekolah memakai SiKu dibuang. Tampilan ringkas: batang
+  // pertama sekolah baru tidak terlalu lebar sendirian. Syaratnya rentang, bukan jumlah
+  // batang, supaya semua batang pasti masuk ke 5 slot.
   const iAwal    = data.findIndex(d => d.tagihan > 0)
+  const sejakAwal = iAwal > 0 ? data.slice(iAwal) : data
   const rentang  = iAwal < 0 ? 0 : data.length - iAwal
   const ringkas  = ringkasAwalPakai && rentang > 0 && rentang <= BULAN_RINGKAS
   const terakhir = data[data.length - 1]
   const keSlot   = (titik: TitikTren): SlotGrafik => ({ bulan: titik.bulan, tahun: titik.tahun, titik })
   const slotGrafik: SlotGrafik[] = !ringkas
-    ? data.map(keSlot)
+    ? sejakAwal.map(keSlot)
     : terakhir?.berjalan
       // Mulai dari bulan awal pakai; sisa slot = bulan-bulan berikutnya yang belum berjalan
       ? [
@@ -212,9 +216,8 @@ export function TrenTagihanChart({ data, ringkasAwalPakai = false, judul }: {
       // jadi kelima slot diambil mundur dari bulan terakhir data
       : data.slice(-BULAN_RINGKAS).map(keSlot)
 
-  // Tabel tidak dibatasi 5 bulan: cukup buang bulan-bulan kosong sebelum awal pakai,
-  // sisanya tetap sampai bulan terakhir seperti biasa
-  const barisTabel = ringkasAwalPakai && iAwal > 0 ? data.slice(iAwal) : data
+  // Tabel tidak dibatasi 5 bulan: sejak awal pakai sampai bulan terakhir
+  const barisTabel = sejakAwal
 
   // Ukuran dalam piksel layar: viewBox selebar wadahnya, jadi huruf dan tinggi grafik
   // sama di kartu sempit (Laporan utama) maupun kartu selebar halaman (Jenjang).

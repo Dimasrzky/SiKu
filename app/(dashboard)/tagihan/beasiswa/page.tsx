@@ -827,9 +827,6 @@ export default function BeasiswaPage() {
                     <div style={{ fontSize: '0.78rem', color: '#64748B' }}>{penerimaList.length} siswa terdaftar di semua program</div>
                   </div>
                 </div>
-                <button onClick={() => bukaPotongLama({}, false)} style={sBtnTinjau}>
-                  Potong tagihan bulan sebelumnya
-                </button>
               </div>
               {/* Filter + Search */}
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0.85rem 1.5rem' }}>
@@ -1011,9 +1008,6 @@ export default function BeasiswaPage() {
                     <div style={{ fontSize: '0.83rem', color: '#64748B' }}>Berikan potongan kepada siswa yang membutuhkan</div>
                   </div>
                 </div>
-                <button onClick={() => bukaPotongLama({}, false)} style={sBtnTinjau}>
-                  Potong tagihan bulan sebelumnya
-                </button>
                 {!ptShowForm && (
                   <button onClick={openPtForm} style={{ background: '#1A2C4E', color: '#fff', border: 'none', padding: '0.55rem 1.1rem', borderRadius: 8, fontWeight: 700, fontSize: '0.85rem', cursor: 'pointer', fontFamily: 'inherit', display: 'flex', alignItems: 'center', gap: 7, flexShrink: 0 }}>
                     <Plus size={14} /> Berikan Potongan Individu
@@ -1598,6 +1592,5 @@ const sDivider:   CSSProperties = { height: 1, background: '#F1F5F9', margin: '0
 const sErrorBox:  CSSProperties = { background: '#FEE2E2', color: '#DC2626', borderRadius: 8, padding: '0.6rem 0.875rem', fontSize: '0.8rem', fontWeight: 600 }
 const sBtnOutline:CSSProperties = { background: '#fff', border: '1.5px solid #CBD5E1', color: '#475569', borderRadius: 6, padding: '0.3rem 0.75rem', fontSize: '0.8rem', fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit' }
 const sBtnYellow: CSSProperties = { background: '#F7DD7D', color: '#1A2C4E', border: 'none', padding: '0.55rem 1.1rem', borderRadius: 8, fontWeight: 700, fontSize: '0.875rem', cursor: 'pointer', fontFamily: 'inherit', display: 'flex', alignItems: 'center', gap: 8 }
-const sBtnTinjau: CSSProperties = { background: '#fff', border: '1.5px solid #1A2C4E', color: '#1A2C4E', borderRadius: 8, padding: '0.5rem 1rem', fontSize: '0.85rem', fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit', flexShrink: 0 }
 const sIcon:      CSSProperties = { background: '#F8FAFC', border: '1px solid #E2E8F0', color: '#64748B', borderRadius: 6, padding: '0.3rem', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }
 const sBtnX:      CSSProperties = { background: 'none', border: 'none', cursor: 'pointer', color: '#94A3B8', padding: '0.25rem', display: 'flex' }
