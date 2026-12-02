@@ -6,6 +6,7 @@ import { Search, AlertTriangle, Eye, X, ClipboardList, GraduationCap, CheckCircl
 import Image from 'next/image'
 import { supabase } from '@/lib/supabase'
 import { polaIlike } from '@/lib/polaCari'
+import { tanggalWIB } from '@/lib/rincianKomponen'
 import { ambilPerPotong, ambilSemua } from '@/lib/ambilSemua'
 import {
   komponenSaatTiba, type BulanDiMuka, type DataDiMuka, type PembayaranDiMuka, type SimpanDiMuka,
@@ -389,7 +390,8 @@ function TagihanAktifContent() {
     // yang diminta membukanya lagi (susulanTagihanLunas).
     const sasaran  = rows.filter(r => bolehDihitungUlang({ bulan, tahun, status: r.status }, bulan, tahun))
     const siswaIds = rows.map(r => r.siswa?.id).filter(Boolean) as string[]
-    const today    = new Date().toISOString().split('T')[0]
+    // Tanggal WIB: pukul 00.00–06.59 WIB tanggal UTC masih kemarin
+    const today    = tanggalWIB(new Date())
 
     // Daftar siswa dipecah per potongan: ratusan id dalam satu URL ditolak server
     const [bsRes, individuRes, paketRes, bayarRes, buktiRes] = await Promise.all([
@@ -1094,7 +1096,7 @@ function TagihanAktifContent() {
     setDetailPaketNama('')
     setDetailLoading(true)
     setShowDetailModal(true)
-    const today = new Date().toISOString().split('T')[0]
+    const today = tanggalWIB(new Date())
     const [{ data: bsData }, { data: itemData }, { data: paketData }, { data: tunggakanData }] = await Promise.all([
       supabase
         .from('beasiswa_siswa')

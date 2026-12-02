@@ -11,7 +11,7 @@ import {
   TA_PERIODE_SELECT, type PeriodeTahunAjaran,
 } from '@/lib/komponenTagihan'
 import { bulanTahunWIB } from '@/lib/pengingat/waktu'
-import { komponenTerbayarPenuh, tagihanBukti } from '@/lib/rincianKomponen'
+import { komponenTerbayarPenuh, tagihanBukti, tanggalWIB } from '@/lib/rincianKomponen'
 import { createServiceClient } from '@/lib/supabase-service'
 
 // Menerbitkan tagihan, membaca seluruh tagihan sekolah, lalu menulis koreksinya — bisa
@@ -270,7 +270,8 @@ async function recalculateAll(db: SupabaseClient, sid: string): Promise<number> 
 
   // Tanpa saringan tanggal: bulan berjalan memakai beasiswa yang berlaku hari ini, tagihan
   // bulan lalu memakai yang masih berlaku pada bulan tagihannya
-  const today = new Date().toISOString().split('T')[0]
+  // Tanggal WIB: pukul 00.00–06.59 WIB tanggal UTC masih kemarin
+  const today = tanggalWIB(new Date())
   const [bsRes, individuRes] = await Promise.all([
     ambilPerPotong<BeasiswaRaw>(siswaIds, (ids, dari, sampai) => db
       .from('beasiswa_siswa')

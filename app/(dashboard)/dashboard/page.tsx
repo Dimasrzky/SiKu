@@ -17,7 +17,7 @@ import { periodeIndex, TA_PERIODE_SELECT, type PeriodeTahunAjaran } from '@/lib/
 import { pesanPenahanTerbit, statusPenerbitan } from '@/lib/statusPenerbitan'
 import { adalahTunggakan, tunggakanTahunSebelumnya } from '@/lib/metrikLaporan'
 import { sisaTagihan } from '@/lib/tagihanTertagih'
-import { bacaPilihanTersimpan, bagiPerUnit, tagihanBukti } from '@/lib/rincianKomponen'
+import { bacaPilihanTersimpan, bagiPerUnit, tagihanBukti, tanggalWIB } from '@/lib/rincianKomponen'
 import { usePengingat } from '@/lib/usePengingat'
 import { usePengingatManual } from '@/lib/usePengingatManual'
 import { JABATAN } from '@/lib/jabatan'
@@ -325,7 +325,8 @@ async function loadDashData(sid: string, siswaTotal: number): Promise<DashData> 
   const bulanLalu = prevDate.getMonth() + 1
   const tahunLalu = prevDate.getFullYear()
   const last6    = getLast6Months()
-  const today    = now.toISOString().split('T')[0]
+  // Tanggal WIB: pukul 00.00–06.59 WIB tanggal UTC masih kemarin
+  const today    = tanggalWIB(now)
 
   const [
     { count: kelasCount },

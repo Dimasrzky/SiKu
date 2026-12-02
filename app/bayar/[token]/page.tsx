@@ -1,7 +1,7 @@
 import type { Metadata } from 'next'
 import { notFound } from 'next/navigation'
 import { createServiceClient } from '@/lib/supabase-service'
-import { kunciUnit, rentangRencana, unitBayar, type PilihanBayar } from '@/lib/rincianKomponen'
+import { kunciUnit, rentangRencana, tanggalWIB, unitBayar, type PilihanBayar } from '@/lib/rincianKomponen'
 import { muatBuktiMenunggu, muatTertagih, rincianSisa, sisaTagihan, type TagihanBayar } from '@/lib/tagihanTertagih'
 import { adalahTunggakan, belumTiba } from '@/lib/metrikLaporan'
 import { JABATAN } from '@/lib/jabatan'
@@ -135,7 +135,8 @@ export default async function BayarPage({ params }: { params: Promise<{ token: s
   const kelasNama = formatKelasNama(siswa?.kelas?.nama ?? '')
 
   const sekarang = new Date()
-  const today    = sekarang.toISOString().split('T')[0]
+  // Tanggal WIB: pukul 00.00–06.59 WIB tanggal UTC masih kemarin
+  const today    = tanggalWIB(sekarang)
   const [{ data: sekolahData }, { data: staffAll }, { data: beasiswaRaw }, { data: rekeningData }, menungguRes, tertagihRes] = await Promise.all([
     supabase.from('sekolah').select('nama, no_wa, yayasan').eq('id', tagihan.sekolah_id).maybeSingle(),
     supabase.from('profiles').select('nama, jabatan, no_wa, avatar').eq('sekolah_id', tagihan.sekolah_id).limit(20),

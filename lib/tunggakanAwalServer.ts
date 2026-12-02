@@ -8,7 +8,7 @@ import {
   TA_PERIODE_SELECT, type PeriodeTahunAjaran, type RiwayatTagih,
 } from './komponenTagihan'
 import { bulanTahunWIB } from './pengingat/waktu'
-import { tagihanBukti } from './rincianKomponen'
+import { tagihanBukti, tanggalWIB } from './rincianKomponen'
 import {
   labelBulan, MAKS_TAHUN_LAMA, NOMINAL_MAKS, SUMBER_INPUT_MANUAL,
   type BulanTunggakanAwal, type DataTunggakanAwal, type HasilSimpanTunggakanAwal, type KomponenTunggakanAwal,
@@ -163,7 +163,8 @@ async function muatKonteks(db: SupabaseClient, sekolahId: string, siswaId: strin
   const tahunLama    = susunTahunLama(mulai, bulanLalu)
   const dalamLama    = new Set(tahunLama.flatMap(t => t.bulan.map(kunciBulan)))
 
-  const hariIni = new Date().toISOString().split('T')[0]
+  // Tanggal WIB: pukul 00.00–06.59 WIB tanggal UTC masih kemarin
+  const hariIni = tanggalWIB(new Date())
   const [paketRes, individuRes, beasiswaRes, tagihanRes, komponenRes] = await Promise.all([
     db.from('paket')
       .select('paket_kelas(kelas_id), paket_komponen(komponen_id, nominal, komponen:komponen_id(nama, jenis, kelas_warna))')

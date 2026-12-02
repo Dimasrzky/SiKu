@@ -8,6 +8,7 @@ import { supabase } from '@/lib/supabase'
 import { polaIlike } from '@/lib/polaCari'
 import { ambilSemua, ambilPerPotong } from '@/lib/ambilSemua'
 import { galatBesaran } from '@/lib/besaranPotongan'
+import { tanggalWIB } from '@/lib/rincianKomponen'
 import type { SaringPotongan } from '@/lib/potonganSebelumnya'
 import { ModalPotonganSebelumnya } from '@/components/ModalPotonganSebelumnya'
 import { SkeletonBeasiswa } from '@/components/skeleton/SkeletonTagihan'
@@ -51,13 +52,23 @@ const getInisial = (nama: string) => {
   return p.length >= 2 ? (p[0][0] + p[1][0]).toUpperCase() : nama.slice(0, 2).toUpperCase()
 }
 
+/** Hari dari hari ini (WIB) sampai tanggal berakhirnya; 0 = berakhir hari ini, minus = sudah lewat */
+const getDays = (tgl: string): number => {
+  const tanggalUTC = (iso: string) => Date.UTC(+iso.slice(0, 4), +iso.slice(5, 7) - 1, +iso.slice(8, 10))
+  return Math.round((tanggalUTC(tgl) - tanggalUTC(tanggalWIB(new Date()))) / 86400000)
+}
+
+/** Sama dengan penerbitan: potongan masih berlaku sampai akhir tanggal berakhirnya (WIB) */
 const getStatus = (tgl: string | null): 'aktif' | 'segera_berakhir' | 'berakhir' => {
   if (!tgl) return 'aktif'
-  const diff = Math.ceil((new Date(tgl).getTime() - Date.now()) / 86400000)
+  const diff = getDays(tgl)
   return diff < 0 ? 'berakhir' : diff <= 7 ? 'segera_berakhir' : 'aktif'
 }
 
-const getDays = (tgl: string) => Math.ceil((new Date(tgl).getTime() - Date.now()) / 86400000)
+const labelSisaHari = (tgl: string): string => {
+  const hari = getDays(tgl)
+  return hari === 0 ? 'Berakhir hari ini' : `${hari} hari lagi`
+}
 
 const fRp = (n: number) => new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR', minimumFractionDigits: 0 }).format(n)
 
@@ -880,7 +891,7 @@ export default function BeasiswaPage() {
                               <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', flexWrap: 'wrap' }}>
                                 <span style={{ fontWeight: 600, color: '#1A2C4E' }}>{r.siswa_nama}</span>
                                 {r.status === 'aktif'           && <span style={{ background: '#DCFCE7', color: '#15803D', fontSize: '0.65rem', fontWeight: 700, padding: '1px 7px', borderRadius: 20 }}>Aktif</span>}
-                                {r.status === 'segera_berakhir' && <span style={{ background: '#FEF3C7', color: '#D97706', fontSize: '0.65rem', fontWeight: 700, padding: '1px 7px', borderRadius: 20 }}>⏱ {getDays(r.berlaku_sampai!)} hari lagi</span>}
+                                {r.status === 'segera_berakhir' && <span style={{ background: '#FEF3C7', color: '#D97706', fontSize: '0.65rem', fontWeight: 700, padding: '1px 7px', borderRadius: 20 }}>⏱ {labelSisaHari(r.berlaku_sampai!)}</span>}
                                 {r.status === 'berakhir'        && <span style={{ background: '#FEE2E2', color: '#DC2626', fontSize: '0.65rem', fontWeight: 700, padding: '1px 7px', borderRadius: 20 }}>Berakhir</span>}
                               </div>
                               <div style={{ fontSize: '0.73rem', color: '#94A3B8' }}>{r.program_nama}</div>
@@ -1057,7 +1068,7 @@ export default function BeasiswaPage() {
                             <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
                               <span style={{ fontWeight: 600, color: '#1A2C4E' }}>{r.siswa_nama}</span>
                               {r.status === 'aktif'           && <span style={{ background: '#DCFCE7', color: '#15803D', fontSize: '0.68rem', fontWeight: 700, padding: '1px 8px', borderRadius: 20 }}>Aktif</span>}
-                              {r.status === 'segera_berakhir' && <span style={{ background: '#FEF3C7', color: '#D97706', fontSize: '0.68rem', fontWeight: 700, padding: '1px 8px', borderRadius: 20 }}>⏱ {getDays(r.berlaku_sampai!)} hari lagi</span>}
+                              {r.status === 'segera_berakhir' && <span style={{ background: '#FEF3C7', color: '#D97706', fontSize: '0.68rem', fontWeight: 700, padding: '1px 8px', borderRadius: 20 }}>⏱ {labelSisaHari(r.berlaku_sampai!)}</span>}
                               {r.status === 'berakhir'        && <span style={{ background: '#FEE2E2', color: '#DC2626', fontSize: '0.68rem', fontWeight: 700, padding: '1px 8px', borderRadius: 20 }}>Berakhir</span>}
                             </div>
                             <div style={{ fontSize: '0.75rem', color: '#94A3B8' }}>{r.alasan}</div>

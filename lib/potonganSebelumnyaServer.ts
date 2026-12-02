@@ -7,7 +7,7 @@ import { bulanTahunWIB } from './pengingat/waktu'
 import {
   usulanPotongan, type BarisPotongan, type HasilPotongan, type PilihanPotongan, type SaringPotongan,
 } from './potonganSebelumnya'
-import { tagihanBukti } from './rincianKomponen'
+import { tagihanBukti, tanggalWIB } from './rincianKomponen'
 import { labelBulan, SUMBER_INPUT_MANUAL } from './tunggakanAwal'
 
 // Potongan untuk tagihan bulan-bulan sebelumnya (aturannya di lib/potonganSebelumnya) di sisi
@@ -68,7 +68,8 @@ async function muatBaris(db: SupabaseClient, sekolahId: string, saring: SaringPo
   }]))
 
   // Potongan yang berlaku hari ini, sama dengan penerbitan dan hitung ulang
-  const hariIni = new Date().toISOString().split('T')[0]
+  // Tanggal WIB: pukul 00.00–06.59 WIB tanggal UTC masih kemarin
+  const hariIni = tanggalWIB(new Date())
   const penerimaRes = await ambilPerPotong<{ siswa_id: string; beasiswa_id: string }>([...beasiswa.keys()], (ids, dari, sampai) => db
     .from('beasiswa_siswa')
     .select('id, siswa_id, beasiswa_id')

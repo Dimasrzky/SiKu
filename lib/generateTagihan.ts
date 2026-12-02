@@ -2,6 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { ambilPerPotong, ambilSemua } from './ambilSemua'
 import { komponenDitagihkan, bangunRiwayatTagih, TA_PERIODE_SELECT, type PeriodeTahunAjaran, type RiwayatTagih } from './komponenTagihan'
 import { gabungKomponenSiswa, potonganPerKomponen, type PotonganBeasiswa } from './hitungUlangTagihan'
+import { tanggalWIB } from './rincianKomponen'
 
 // Penerbitan tagihan bulanan: satu tagihan per siswa aktif yang belum punya tagihan pada
 // bulan itu, lengkap dengan rincian komponen, komponen individu, dan potongan beasiswanya.
@@ -94,7 +95,9 @@ export async function runGenerate(
   if (e2 || !siswaData) return { success: false, error: 'Gagal memuat data siswa.' }
 
   const siswaIds = (siswaData as SiswaForGenerate[]).map(s => s.id)
-  const today    = new Date().toISOString().split('T')[0]
+  // Tanggal WIB: penerbitan pukul 00.05 WIB masih tanggal kemarin di UTC, sehingga potongan
+  // yang berakhir di hari terakhir bulan dulu ikut terpakai di tagihan bulan berikutnya
+  const today    = tanggalWIB(new Date())
   // Daftar siswa dipecah per potongan: satu sekolah beberapa ratus siswa sudah membuat URL
   // permintaannya terlalu panjang, dan sejak galat tidak lagi diabaikan itu berarti
   // tagihan tidak terbit sama sekali
