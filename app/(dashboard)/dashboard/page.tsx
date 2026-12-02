@@ -1579,7 +1579,7 @@ export default function DashboardPage() {
           <div style={{
             background: '#1A2C4E',
             borderRadius: 12,
-            minWidth: 138,
+            minWidth: 152,
             textAlign: 'center',
             flexShrink: 0,
             display: 'flex',
@@ -1587,18 +1587,21 @@ export default function DashboardPage() {
             alignItems: 'center',
             justifyContent: 'center',
             gap: 4,
+            paddingTop: 20,
+            position: 'relative',
             boxShadow: '0 6px 10px rgba(92, 135, 184, 0.67)',
           }}>
+            {/* Dipaku ke pojok kanan atas: tetap di tempatnya walau tinggi kartu berubah
+                (mis. muncul baris "Tunggakan tahun ajaran sebelumnya") */}
             <div style={{
               width: 40, height: 40, borderRadius: '12px',
               background: '#F7DD7D',
               display: 'flex', alignItems: 'center', justifyContent: 'center',
-              marginBottom: 4, fontSize: '0.9rem', position: 'relative', bottom: 13,
-              marginLeft: '7rem',
+              fontSize: '0.9rem', position: 'absolute', top: -1, right: 0,
             }}>
               <Image src="/icons/IconDollar.png" alt="Lunas" width={20} height={20} />
             </div>
-            <div style={{ fontSize: '2.4rem', fontWeight: 800, color: '#fff', marginTop: '-1.7rem', marginLeft: '-1.5rem' }}>
+            <div style={{ fontSize: '2.4rem', fontWeight: 800, color: '#fff', marginLeft: '-1.5rem' }}>
               {pctSudahBayar}%
             </div>
             <div style={{ fontSize: '0.9rem', fontWeight: 600, color: '#6F788A' }}>Siswa sudah bayar</div>

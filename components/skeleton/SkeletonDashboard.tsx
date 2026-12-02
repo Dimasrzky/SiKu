@@ -72,11 +72,11 @@ export const SkeletonDashboard = ({ nama, keterangan, tanggal, periode }: {
           </div>
         </div>
 
-        <div style={{ background: '#1A2C4E', borderRadius: 12, minWidth: 138, textAlign: 'center', flexShrink: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 4, boxShadow: '0 6px 10px rgba(92, 135, 184, 0.67)' }}>
-          <div style={{ width: 40, height: 40, borderRadius: 12, background: '#F7DD7D', display: 'flex', alignItems: 'center', justifyContent: 'center', marginBottom: 4, position: 'relative', bottom: 13, marginLeft: '7rem' }}>
+        <div style={{ background: '#1A2C4E', borderRadius: 12, minWidth: 152, textAlign: 'center', flexShrink: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 4, paddingTop: 20, position: 'relative', boxShadow: '0 6px 10px rgba(92, 135, 184, 0.67)' }}>
+          <div style={{ width: 40, height: 40, borderRadius: 12, background: '#F7DD7D', display: 'flex', alignItems: 'center', justifyContent: 'center', position: 'absolute', top: -1, right: 0 }}>
             <Image src="/icons/IconDollar.png" alt="" width={20} height={20} />
           </div>
-          <BlokTeks gelap lebar={84} ukuran="2.4rem" style={{ marginTop: '-1.7rem', marginLeft: '-1.5rem' }} />
+          <BlokTeks gelap lebar={84} ukuran="2.4rem" style={{ marginLeft: '-1.5rem' }} />
           <div style={{ fontSize: '0.9rem', fontWeight: 600, color: '#6F788A' }}>Siswa sudah bayar</div>
           <BlokTeks gelap lebar={104} ukuran="0.9rem" style={{ marginLeft: '-0.2rem' }} />
         </div>
