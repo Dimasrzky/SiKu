@@ -8,12 +8,16 @@ import { formatRupiah } from '@/lib/formatLaporan'
 // siapa yang mengubah, dan alasannya. Pembayaran yang dihapus tidak punya baris di halaman
 // Pembayaran, jadi catatannya hanya ada di database.
 
-/** Perubahan terbaru dulu. Riwayat hanya pelengkap: kalau gagal dimuat, detail lainnya tetap tampil. */
-export async function muatRiwayatPerubahan(pembayaranId: string): Promise<LogPembayaran[]> {
+/**
+ * Perubahan pada pembayaran-pembayaran itu (satu baris tabel bisa memuat beberapa), terbaru
+ * dulu. Riwayat hanya pelengkap: kalau gagal dimuat, detail lainnya tetap tampil.
+ */
+export async function muatRiwayatPerubahan(pembayaranIds: string[]): Promise<LogPembayaran[]> {
+  if (pembayaranIds.length === 0) return []
   const { data, error } = await supabase
     .from('pembayaran_log')
     .select(SELECT_LOG)
-    .contains('pembayaran_ids', [pembayaranId])
+    .overlaps('pembayaran_ids', pembayaranIds)
     .order('created_at', { ascending: false })
     .limit(20)
   return error ? [] : (data ?? []) as unknown as LogPembayaran[]

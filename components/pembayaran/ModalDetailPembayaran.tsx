@@ -15,19 +15,32 @@ import { muatRiwayatPerubahan, RiwayatPerubahan } from './RiwayatPerubahan'
 // Bukti transfer yang menunggu verifikasi belum menjadi pembayaran, jadi yang tampil
 // adalah komponen pilihan orang tua, ditandai belum tercatat.
 
-export interface DetailPembayaran {
-  /** null untuk bukti transfer yang belum diverifikasi */
-  pembayaranId: string | null
+/** Satu pembayaran (satu tagihan) di baris itu */
+export interface BagianDetail {
+  pembayaranId: string
   tagihanId:    string
-  siswa:        { nama: string; nis: string | null; kelas: string; warna: string; inisial: string }
-  /** Bulan tagihan yang dibayar, mis. "November 2026"; satu bukti transfer bisa memuat beberapa */
-  bulanTagihan: string | null
-  ke:           number | null
-  tanggal:      string | null
-  metode:       string | null
+  /** "November 2026" */
+  bulanTagihan: string
   nominal:      number
   tagihanTotal: number
   alokasi:      unknown
+}
+
+export interface DetailPembayaran {
+  siswa:        { nama: string; nis: string | null; kelas: string; warna: string; inisial: string }
+  /** Bulan tagihan yang dibayar, mis. "November, Desember 2026" */
+  bulanTagihan: string | null
+  /** "Pembayaran ke-1", "Nov ke-2 · Des ke-1"; null untuk bukti yang belum tercatat */
+  urutan:       string | null
+  tanggal:      string | null
+  metode:       string | null
+  /** Jumlah semua bagiannya */
+  nominal:      number
+  /**
+   * Pembayaran satu siswa pada hari dan metode yang sama tampil sebagai satu baris
+   * (lib/gabungPembayaran), bulan tagihan terlama dulu. Kosong untuk bukti yang menunggu.
+   */
+  bagian:       BagianDetail[]
   /** Terisi untuk bukti transfer yang belum diverifikasi; `pilihan` null kalau buktinya tanpa pilihan */
   menunggu:     { pilihan: UnitBayar[] | null; totalDipilih: number } | null
 }
@@ -70,45 +83,53 @@ export const ModalDetailPembayaran = ({ detail, onTutup }: {
   detail:  DetailPembayaran
   onTutup: () => void
 }) => {
-  const { pembayaranId, tagihanId, siswa, bulanTagihan, menunggu, nominal } = detail
+  const { siswa, bulanTagihan, menunggu, nominal, bagian } = detail
   const tercatat = menunggu === null
 
-  // Rincian tagihannya, untuk tahu apakah pembayaran ini menutup semua komponennya
-  const [items, setItems] = useState<ItemDetail[] | null>(null)
+  // Id-nya disatukan jadi teks supaya efek di bawah tidak berjalan ulang setiap render
+  const kunciBayar   = bagian.map(b => b.pembayaranId).join(',')
+  const kunciTagihan = [...new Set(bagian.map(b => b.tagihanId))].join(',')
+
+  // Rincian tiap tagihannya, untuk tahu apakah pembayarannya menutup semua komponennya
+  const [items, setItems] = useState<Map<string, ItemDetail[]> | null>(null)
   const [gagal, setGagal] = useState(false)
   const [log,   setLog]   = useState<LogPembayaran[]>([])
 
   useEffect(() => {
-    if (!pembayaranId) return
+    if (!kunciBayar) return
     let batal = false
     const muat = async () => {
-      const hasil = await muatRiwayatPerubahan(pembayaranId)
+      const hasil = await muatRiwayatPerubahan(kunciBayar.split(','))
       if (!batal) setLog(hasil)
     }
     muat()
     return () => { batal = true }
-  }, [pembayaranId])
+  }, [kunciBayar])
 
   useEffect(() => {
-    if (!tercatat) return
+    if (!tercatat || !kunciTagihan) return
     let batal = false
     const muat = async () => {
       const { data, error } = await supabase
         .from('tagihan_item')
-        .select('id, nama_komponen, nominal, potongan, komponen:komponen_id(kelas_warna)')
-        .eq('tagihan_id', tagihanId)
-        .limit(200)
+        .select('id, tagihan_id, nama_komponen, nominal, potongan, komponen:komponen_id(kelas_warna)')
+        .in('tagihan_id', kunciTagihan.split(','))
+        .limit(1000)
       if (batal) return
       if (error) { setGagal(true); return }
-      type ItemRaw = Omit<ItemRincian, 'potongan'> & { potongan: number | null; komponen: { kelas_warna: string | null } | null }
-      setItems(((data ?? []) as unknown as ItemRaw[]).map(i => ({
-        id: i.id, nama_komponen: i.nama_komponen, nominal: Number(i.nominal), potongan: Number(i.potongan ?? 0),
-        warna: i.komponen?.kelas_warna ?? WARNA_BAWAAN,
-      })))
+      type ItemRaw = Omit<ItemRincian, 'potongan'> & { tagihan_id: string; potongan: number | null; komponen: { kelas_warna: string | null } | null }
+      const per = new Map<string, ItemDetail[]>()
+      for (const i of (data ?? []) as unknown as ItemRaw[]) {
+        per.set(i.tagihan_id, [...(per.get(i.tagihan_id) ?? []), {
+          id: i.id, nama_komponen: i.nama_komponen, nominal: Number(i.nominal), potongan: Number(i.potongan ?? 0),
+          warna: i.komponen?.kelas_warna ?? WARNA_BAWAAN,
+        }])
+      }
+      setItems(per)
     }
     muat()
     return () => { batal = true }
-  }, [tagihanId, tercatat])
+  }, [kunciTagihan, tercatat])
 
   useEffect(() => {
     const tekan = (e: KeyboardEvent) => { if (e.key === 'Escape') onTutup() }
@@ -132,20 +153,39 @@ export const ModalDetailPembayaran = ({ detail, onTutup }: {
       )
     }
 
-    const rincian = rincianPembayaran({ jumlah: nominal, alokasi: detail.alokasi }, detail.tagihanTotal, items)
+    // Beberapa bulan tagihan: tiap bulan diberi judul sendiri
+    const banyak = bagian.length > 1
+    return bagian.map((b, bi) => {
+      const akhirBagian = bi === bagian.length - 1
+      return (
+        <div key={b.pembayaranId}>
+          {banyak && (
+            <div style={{ display: 'flex', justifyContent: 'space-between', gap: '1rem', padding: '0.5rem 1rem', background: '#F8FAFC', borderBottom: '1px solid #F1F5F9', borderTop: bi > 0 ? '1px solid #E2E8F0' : 'none', fontSize: '0.75rem', fontWeight: 800, color: '#1A2C4E' }}>
+              <span>Tagihan {b.bulanTagihan}</span>
+              <span style={{ whiteSpace: 'nowrap' }}>{formatRupiah(b.nominal)}</span>
+            </div>
+          )}
+          {isiBagian(b, items.get(b.tagihanId) ?? [], akhirBagian)}
+        </div>
+      )
+    })
+  }
+
+  const isiBagian = (b: BagianDetail, itemsTagihan: ItemDetail[], akhirBagian: boolean): ReactNode => {
+    const rincian = rincianPembayaran({ jumlah: b.nominal, alokasi: b.alokasi }, b.tagihanTotal, itemsTagihan)
     if (rincian.jenis === 'tanpa_rincian') return <Pesan>Pembayaran ini belum tercatat per komponen.</Pesan>
     if (rincian.jenis === 'semua') {
-      const tagihan = bulanTagihan ? `tagihan ${bulanTagihan}` : 'tagihan ini'
+      const tagihan = `tagihan ${b.bulanTagihan}`
       const catatan = rincian.komponen.length > 1 ? `${rincian.komponen.length} komponen ${tagihan}`
         : rincian.komponen.length === 1 ? `${rincian.komponen[0].nama_komponen}, ${tagihan}`
         : `Melunasi ${tagihan}`
       return (
-        <Baris hijau akhir ikon={<CheckCircle2 size={17} color="#15803D" style={{ flexShrink: 0 }} />}
-          nama="Semua komponen" catatan={catatan} nilai={formatRupiah(nominal)} />
+        <Baris hijau akhir={akhirBagian} ikon={<CheckCircle2 size={17} color="#15803D" style={{ flexShrink: 0 }} />}
+          nama="Semua komponen" catatan={catatan} nilai={formatRupiah(b.nominal)} />
       )
     }
     return rincian.komponen.map((k, i) => (
-      <Baris key={i} akhir={i === rincian.komponen.length - 1} ikon={<Titik warna={k.item?.warna ?? WARNA_BAWAAN} />}
+      <Baris key={i} akhir={akhirBagian && i === rincian.komponen.length - 1} ikon={<Titik warna={k.item?.warna ?? WARNA_BAWAAN} />}
         nama={k.nama} catatan={k.dari !== null ? `dari ${formatRupiah(k.dari)}` : null} nilai={formatRupiah(k.jumlah)} />
     ))
   }
@@ -160,7 +200,7 @@ export const ModalDetailPembayaran = ({ detail, onTutup }: {
   const dicicil = menunggu !== null && menunggu.totalDipilih > nominal
   const info = [
     { label: 'Tagihan',                             nilai: bulanTagihan ?? '—' },
-    ...(detail.ke !== null ? [{ label: 'Urutan',    nilai: `Pembayaran ke-${detail.ke}` }] : []),
+    ...(detail.urutan !== null ? [{ label: 'Urutan', nilai: detail.urutan }] : []),
     { label: tercatat ? 'Tanggal bayar' : 'Dikirim', nilai: detail.tanggal
       ? new Date(detail.tanggal).toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' }) : '—' },
     { label: 'Metode',                              nilai: detail.metode ?? '—' },

@@ -15,7 +15,8 @@ import { dicatatBendahara } from '@/lib/editPembayaran'
 import { periodeDariISO, periodeIndex, TA_PERIODE_SELECT } from '@/lib/komponenTagihan'
 import { muatRingkasanPeriode, RINGKASAN_PERIODE_KOSONG, type RingkasanPeriode } from '@/lib/ringkasanPeriode'
 import { bulanPembanding, labelRentangBulan, memuatHariIni, rentangBayar, ringkasBulanan } from '@/lib/periodePembayaran'
-import { bacaPilihanTersimpan, type UnitBayar } from '@/lib/rincianKomponen'
+import { bacaAlokasi, bacaPilihanTersimpan, type UnitBayar } from '@/lib/rincianKomponen'
+import { gabungPerHari, kunciGabung, labelBulanTagihan, labelUrutan, statusGabung } from '@/lib/gabungPembayaran'
 import type { TahunAjaranLaporan } from '@/lib/useDataLaporan'
 import { useFilterPembayaran } from '@/lib/useFilterPembayaran'
 import { FilterPembayaran } from '@/components/pembayaran/FilterPembayaran'
@@ -209,6 +210,37 @@ interface DisplayRow {
   cicilan:         { totalDipilih: number; rencana: string | null; catatan: string | null } | null
 }
 
+/**
+ * Satu baris tabel. Pembayaran satu siswa pada hari dan metode yang sama digabung
+ * (lib/gabungPembayaran); di database tetap satu pembayaran per tagihan, yaitu `bagian`.
+ */
+interface BarisTabel {
+  key:             string
+  siswa_id:        string
+  siswa_nama:      string
+  siswa_nis:       string | null
+  kelas_id:        string
+  kelas_nama:      string
+  kelas_warna:     string
+  nominal:         number
+  metode:          string | null
+  tanggal:         string | null
+  effectiveStatus: EffectiveStatus
+  /** "November, Desember 2026" */
+  label_bulan:     string | null
+  /** "Pembayaran ke-1", "Nov ke-2 · Des ke-1", atau "Belum tercatat" */
+  label_urutan:    string
+  cicilan:         DisplayRow['cicilan']
+  /** Bulan tagihan terlama dulu; bukti yang menunggu verifikasi: dirinya sendiri */
+  bagian:          DisplayRow[]
+}
+
+const barisDari = (r: DisplayRow): Omit<BarisTabel, 'key' | 'nominal' | 'tanggal' | 'effectiveStatus' | 'label_bulan' | 'label_urutan' | 'bagian'> => ({
+  siswa_id: r.siswa_id, siswa_nama: r.siswa_nama, siswa_nis: r.siswa_nis,
+  kelas_id: r.kelas_id, kelas_nama: r.kelas_nama, kelas_warna: r.kelas_warna,
+  metode: r.metode, cicilan: r.cicilan,
+})
+
 // ── Config ────────────────────────────────────────────────────────────────────
 
 const STATUS_CFG: Record<EffectiveStatus, { label: string; bg: string; color: string }> = {
@@ -298,8 +330,10 @@ function PembayaranContent() {
   const PAGE_SIZE = 10
 
   // Baris yang dibuka lewat tombol mata
-  const [detail,       setDetail]       = useState<DisplayRow | null>(null)
-  // Baris yang dibuka lewat tombol pensil, lalu pemberitahuan sesudah disimpan
+  const [detail,       setDetail]       = useState<BarisTabel | null>(null)
+  // Baris gabungan yang pensilnya ditekan: pilih dulu bulan tagihan yang diubah
+  const [pilihEdit,    setPilihEdit]    = useState<BarisTabel | null>(null)
+  // Pembayaran yang dibuka lewat tombol pensil, lalu pemberitahuan sesudah disimpan
   const [edit,         setEdit]         = useState<DisplayRow | null>(null)
   const [kabar,        setKabar]        = useState('')
 
@@ -527,7 +561,7 @@ function PembayaranContent() {
   // ── Build display rows ────────────────────────────────────────────────────
 
   const { displayRows, kelasList } = useMemo(() => {
-    const rows: DisplayRow[] = []
+    const rows: BarisTabel[] = []
 
     // Baris menunggu verifikasi (bukti transfer dari orang tua, belum diproses admin) — tampil paling atas,
     // di periode yang memuat hari ini. Bukan pemasukan, jadi tidak dihitung di kartu mana pun.
@@ -536,7 +570,7 @@ function PembayaranContent() {
       if (siswaId && v.siswa?.id !== siswaId) continue
       const kelas   = v.siswa?.kelas
       const pilihan = bacaPilihanTersimpan(v.pilihan)
-      rows.push({
+      const bukti: DisplayRow = {
         key:             `verif_${v.id}`,
         pembayaran_id:   null,
         bisa_edit:       false,
@@ -554,11 +588,7 @@ function PembayaranContent() {
         metode:          'transfer',
         ke:              null,
         // Satu bukti bisa membayar beberapa bulan sekaligus
-        bulan_tagihan:   [...new Set(
-          (pilihan ?? (v.tagihan ? [v.tagihan] : []))
-            .slice().sort((a, b) => a.tahun * 12 + a.bulan - (b.tahun * 12 + b.bulan))
-            .map(u => `${BULAN_NAMES[u.bulan]} ${u.tahun}`),
-        )].join(', ') || null,
+        bulan_tagihan:   labelBulanTagihan(pilihan ?? (v.tagihan ? [v.tagihan] : [])) || null,
         effectiveStatus: 'menunggu_verifikasi',
         tanggal:         v.created_at,
         tagihan_status:  'belum_bayar',
@@ -567,15 +597,25 @@ function PembayaranContent() {
         cicilan:         v.jenis === 'cicilan'
           ? { totalDipilih: v.total_dipilih ?? v.nominal_diajukan, rencana: v.rencana_lunas, catatan: v.catatan_wali }
           : null,
+      }
+      rows.push({
+        ...barisDari(bukti),
+        key:             bukti.key,
+        nominal:         bukti.nominal,
+        tanggal:         bukti.tanggal,
+        effectiveStatus: bukti.effectiveStatus,
+        label_bulan:     bukti.bulan_tagihan,
+        label_urutan:    'Belum tercatat',
+        bagian:          [bukti],
       })
     }
 
-    // Satu baris per transaksi, terbaru dulu: yang masuk pada periode itu, atau semua milik satu siswa
-    const terbaruDulu = [...(siswaId ? dataSiswa?.riwayat ?? [] : riwayat)]
-      .sort((a, b) => b.pembayaran.tanggal_bayar.localeCompare(a.pembayaran.tanggal_bayar))
-    for (const { pembayaran: p, tagihan: t, ke, terakhir, paidTotal, count } of terbaruDulu) {
+    // Pembayaran yang masuk pada periode itu, atau semua milik satu siswa. Satu siswa pada
+    // hari dan metode yang sama = satu baris (lib/gabungPembayaran), terbaru dulu.
+    const sumber = siswaId ? dataSiswa?.riwayat ?? [] : riwayat
+    const bagian = sumber.map(({ pembayaran: p, tagihan: t, ke, terakhir, paidTotal, count }) => {
       const kelas = t.siswa?.kelas
-      rows.push({
+      const row: DisplayRow = {
         key:             `${t.id}_${p.id}`,
         pembayaran_id:   p.id,
         bisa_edit:       dicatatBendahara(p),
@@ -599,8 +639,30 @@ function PembayaranContent() {
         alokasi:         p.alokasi,
         pilihan:         null,
         cicilan:         null,
-      })
-    }
+      }
+      return {
+        row, ke,
+        siswaId:   row.siswa_id,
+        tanggal:   p.tanggal_bayar,
+        metode:    p.metode,
+        tagihanId: t.id,
+        bulan:     t.bulan,
+        tahun:     t.tahun,
+        lunas:     row.effectiveStatus === 'lunas',
+      }
+    })
+    const grup = gabungPerHari(bagian).map((g): BarisTabel => ({
+      ...barisDari(g[0].row),
+      key:             `bayar_${kunciGabung(g[0])}`,
+      nominal:         g.reduce((s, b) => s + b.row.nominal, 0),
+      tanggal:         g.reduce((akhir, b) => (b.tanggal > akhir ? b.tanggal : akhir), g[0].tanggal),
+      effectiveStatus: statusGabung(g),
+      label_bulan:     labelBulanTagihan(g),
+      label_urutan:    labelUrutan(g),
+      bagian:          g.map(b => b.row),
+    }))
+    grup.sort((a, b) => (b.tanggal ?? '').localeCompare(a.tanggal ?? '') || a.siswa_nama.localeCompare(b.siswa_nama, 'id'))
+    rows.push(...grup)
 
     // Kelas dari tagihan bulan ini dan dari setiap baris riwayat
     const semuaKelas = [
@@ -625,7 +687,7 @@ function PembayaranContent() {
 
   // Kwitansi untuk baris-baris yang tampil — dimuat ulang setiap riwayatnya berubah
   const kunciBayar = useMemo(
-    () => displayRows.flatMap(r => (r.pembayaran_id ? [r.pembayaran_id] : [])).sort().join(','),
+    () => displayRows.flatMap(r => r.bagian.flatMap(b => (b.pembayaran_id ? [b.pembayaran_id] : []))).sort().join(','),
     [displayRows],
   )
   useEffect(() => {
@@ -708,7 +770,7 @@ function PembayaranContent() {
       if (siswaId) return true
       if (kelasDipilih !== 'semua' && row.kelas_id !== kelasDipilih) return false
       // Nomor kwitansi: baris-baris pembayaran kwitansi itu yang ada di periode ini
-      if (nomorCari) return !!row.pembayaran_id && kwitansiPer.get(row.pembayaran_id)?.nomor === nomorCari
+      if (nomorCari) return row.bagian.some(b => !!b.pembayaran_id && kwitansiPer.get(b.pembayaran_id)?.nomor === nomorCari)
       if (search) {
         const q = search.toLowerCase()
         if (!row.siswa_nama.toLowerCase().includes(q) && !(row.siswa_nis ?? '').toLowerCase().includes(q)) return false
@@ -724,7 +786,14 @@ function PembayaranContent() {
 
   // ── Edit ──────────────────────────────────────────────────────────────────
 
-  const bukaEdit = (row: DisplayRow) => { setKabar(''); setEdit(row) }
+  const bukaEdit = (row: DisplayRow) => { setKabar(''); setPilihEdit(null); setEdit(row) }
+
+  /** Pensil: satu pembayaran langsung dibuka; baris gabungan memilih bulan tagihannya dulu */
+  const tekanPensil = (row: BarisTabel) => {
+    const bisa = row.bagian.filter(b => b.bisa_edit)
+    if (bisa.length === 1) bukaEdit(bisa[0])
+    else if (bisa.length > 1) { setKabar(''); setPilihEdit(row) }
+  }
 
   /** `hasil` null = ditutup tanpa menyimpan; `usang` = data di halaman ini mungkin sudah berubah */
   const tutupEdit = (hasil: HasilEdit | null, usang: boolean) => {
@@ -738,7 +807,7 @@ function PembayaranContent() {
     const waktu    = `${hasil.tanggal}T00:00:00+07:00`
     const tampil   = siswaId !== '' || ((!dari || waktuMs(waktu) >= waktuMs(dari)) && (!sebelum || waktuMs(waktu) < waktuMs(sebelum)))
     const [y, b, h] = hasil.tanggal.split('-').map(Number)
-    setKabar(`Pembayaran ${nama} sudah diubah${hasil.jumlahBaris > 1 ? ` dan dibagi menjadi ${hasil.jumlahBaris} baris, satu per bulan tagihan` : ''}.`
+    setKabar(`Pembayaran ${nama} sudah diubah${hasil.jumlahBaris > 1 ? ` dan kini mencakup ${hasil.jumlahBaris} bulan tagihan` : ''}.`
       + (tampil ? '' : ` Tanggal bayarnya sekarang ${h} ${BULAN_NAMES[b]} ${y}, jadi tidak tampil di periode ini. Pilih periode ${BULAN_NAMES[b]} ${y} untuk melihatnya.`))
   }
 
@@ -1142,11 +1211,12 @@ function PembayaranContent() {
                           <td style={{ padding:'0.7rem 0.875rem', fontSize:'0.8rem', color:'#475569', fontWeight:600, whiteSpace:'nowrap' }}>
                             {/* "Pembayaran ke-" dihitung per tagihan, jadi bulan tagihannya disebut —
                                 tanpa itu urutan 1, 2, lalu 1 lagi untuk siswa yang sama membingungkan */}
-                            {row.bulan_tagihan ? (
+                            {row.label_bulan ? (
                               <>
-                                <div style={{ color:'#0F172A', fontWeight:700 }}>Tagihan {row.bulan_tagihan}</div>
+                                {/* Beberapa bulan sekaligus boleh turun baris, supaya tabel tidak melebar */}
+                                <div style={{ color:'#0F172A', fontWeight:700, whiteSpace:'normal', minWidth:180, maxWidth:320 }}>Tagihan {row.label_bulan}</div>
                                 <div style={{ fontSize:'0.72rem', color:'#64748B', fontWeight:500, marginTop:1 }}>
-                                  {row.ke != null ? `Pembayaran ke-${row.ke}` : 'Belum tercatat'}
+                                  {row.label_urutan}
                                 </div>
                               </>
                             ) : <span style={{ color:'#CBD5E1' }}>—</span>}
@@ -1165,23 +1235,26 @@ function PembayaranContent() {
                                 style={{ width:30, height:30, display:'flex', alignItems:'center', justifyContent:'center', background:'none', border:'1px solid #E2E8F0', borderRadius:8, cursor:'pointer', color:'#64748B', padding:0 }}>
                                 <Eye size={14} />
                               </button>
-                              {row.bisa_edit && (
-                                <button type="button" onClick={() => bukaEdit(row)}
+                              {row.bagian.some(b => b.bisa_edit) && (
+                                <button type="button" onClick={() => tekanPensil(row)}
                                   title="Edit atau hapus pembayaran" aria-label={`Edit atau hapus pembayaran ${row.siswa_nama}`} className="fp-tekan"
                                   style={{ width:30, height:30, display:'flex', alignItems:'center', justifyContent:'center', background:'none', border:'1px solid #E2E8F0', borderRadius:8, cursor:'pointer', color:'#64748B', padding:0 }}>
                                   <Pencil size={14} />
                                 </button>
                               )}
-                              {row.pembayaran_id && kwitansiPer.has(row.pembayaran_id) && (() => {
-                                const kw = kwitansiPer.get(row.pembayaran_id)!
+                              {/* Satu tombol per kwitansi: dua kali catat di hari yang sama = dua kwitansi */}
+                              {[...new Map(row.bagian.flatMap(b => {
+                                const kw = b.pembayaran_id ? kwitansiPer.get(b.pembayaran_id) : undefined
+                                return kw ? [[kw.id, kw] as const] : []
+                              })).values()].map(kw => {
                                 return (
-                                  <button type="button" onClick={() => { void bukaKwitansi(kw.id) }} disabled={kwitansiMuat !== null}
+                                  <button key={kw.id} type="button" onClick={() => { void bukaKwitansi(kw.id) }} disabled={kwitansiMuat !== null}
                                     title={`Kwitansi ${kw.nomor}`} aria-label={`Kwitansi ${kw.nomor} ${row.siswa_nama}`} className="fp-tekan"
                                     style={{ width:30, height:30, display:'flex', alignItems:'center', justifyContent:'center', background:'none', border:'1px solid #E2E8F0', borderRadius:8, cursor: kwitansiMuat ? 'wait' : 'pointer', color:'#1A2C4E', padding:0, opacity: kwitansiMuat === kw.id ? 0.5 : 1 }}>
                                     <ReceiptText size={14} />
                                   </button>
                                 )
-                              })()}
+                              })}
                             </div>
                           </td>
                         </tr>
@@ -1233,21 +1306,63 @@ function PembayaranContent() {
           key={detail.key}
           onTutup={() => setDetail(null)}
           detail={{
-            pembayaranId: detail.pembayaran_id,
-            tagihanId:    detail.tagihan_id,
             siswa:        { nama: detail.siswa_nama, nis: detail.siswa_nis, kelas: detail.kelas_nama, warna: detail.kelas_warna, inisial: getInitials(detail.siswa_nama) },
-            bulanTagihan: detail.bulan_tagihan,
-            ke:           detail.ke,
+            bulanTagihan: detail.label_bulan,
+            urutan:       detail.effectiveStatus === 'menunggu_verifikasi' ? null : detail.label_urutan,
             tanggal:      detail.tanggal,
             metode:       detail.metode ? METODE_BADGE[detail.metode]?.label ?? detail.metode : null,
             nominal:      detail.nominal,
-            tagihanTotal: detail.tagihan_total,
-            alokasi:      detail.alokasi,
+            bagian:       detail.bagian.flatMap(b => b.pembayaran_id ? [{
+              pembayaranId: b.pembayaran_id,
+              tagihanId:    b.tagihan_id,
+              bulanTagihan: b.bulan_tagihan ?? '',
+              nominal:      b.nominal,
+              tagihanTotal: b.tagihan_total,
+              alokasi:      b.alokasi,
+            }] : []),
             menunggu:     detail.effectiveStatus === 'menunggu_verifikasi'
-              ? { pilihan: detail.pilihan, totalDipilih: detail.cicilan?.totalDipilih ?? detail.nominal }
+              ? { pilihan: detail.bagian[0].pilihan, totalDipilih: detail.cicilan?.totalDipilih ?? detail.nominal }
               : null,
           }}
         />
+      )}
+
+      {/* ── Pensil di baris gabungan: pilih bulan tagihan yang diubah ──────── */}
+      {pilihEdit && (
+        <div onClick={() => setPilihEdit(null)}
+          style={{ position:'fixed', inset:0, zIndex:9999, background:'rgba(18,47,102,0.45)', backdropFilter:'blur(4px)', WebkitBackdropFilter:'blur(4px)', display:'flex', alignItems:'center', justifyContent:'center', padding:'1rem' }}>
+          <div role="dialog" aria-modal="true" aria-labelledby="judul-pilih-edit" className="pg-muncul" onClick={e => e.stopPropagation()}
+            style={{ position:'relative', background:'#fff', borderRadius:16, width:'100%', maxWidth:440, maxHeight:'90vh', overflowY:'auto', padding:'1.5rem', boxShadow:'0 24px 64px rgba(18,47,102,0.22)' }}>
+            <button type="button" onClick={() => setPilihEdit(null)} aria-label="Tutup" autoFocus className="fp-tekan"
+              style={{ position:'absolute', top:'1.25rem', right:'1.25rem', background:'#F1F5F9', border:'none', borderRadius:8, width:30, height:30, display:'flex', alignItems:'center', justifyContent:'center', cursor:'pointer', color:'#64748B' }}>
+              <X size={17} />
+            </button>
+            <div id="judul-pilih-edit" style={{ fontWeight:800, fontSize:'1rem', color:'#1A2C4E', paddingRight:'2.5rem' }}>
+              Pilih pembayaran yang diubah
+            </div>
+            <div style={{ fontSize:'0.8rem', color:'#64748B', marginTop:4, marginBottom:'1rem', lineHeight:1.5 }}>
+              {pilihEdit.siswa_nama} membayar beberapa bulan tagihan pada hari ini. Perubahan dan penghapusan dicatat per bulan tagihan.
+            </div>
+            <div style={{ display:'flex', flexDirection:'column', gap:'0.5rem' }}>
+              {pilihEdit.bagian.filter(b => b.bisa_edit).map(b => {
+                const komponen = bacaAlokasi(b.alokasi)?.map(a => a.nama_komponen).filter(Boolean) ?? []
+                return (
+                  <button key={b.key} type="button" onClick={() => bukaEdit(b)} className="fp-tekan"
+                    style={{ display:'flex', alignItems:'center', gap:'0.75rem', width:'100%', textAlign:'left', background:'#fff', border:'1.5px solid #E2E8F0', borderRadius:10, padding:'0.7rem 0.9rem', cursor:'pointer', fontFamily:'inherit' }}>
+                    <span style={{ flex:1, minWidth:0 }}>
+                      <span style={{ display:'block', fontSize:'0.85rem', fontWeight:700, color:'#0F172A' }}>Tagihan {b.bulan_tagihan}</span>
+                      <span style={{ display:'block', fontSize:'0.72rem', color:'#64748B', marginTop:2, overflowWrap:'anywhere' }}>
+                        {komponen.length > 0 ? komponen.join(', ') : 'Seluruh tagihan'} · Pembayaran ke-{b.ke}
+                      </span>
+                    </span>
+                    <span style={{ fontSize:'0.85rem', fontWeight:800, color:'#1A2C4E', whiteSpace:'nowrap' }}>{formatRp(b.nominal)}</span>
+                    <Pencil size={14} color="#64748B" style={{ flexShrink:0 }} />
+                  </button>
+                )
+              })}
+            </div>
+          </div>
+        </div>
       )}
 
       {/* ── Edit atau hapus (tombol pensil) ────────────────────────────────── */}
