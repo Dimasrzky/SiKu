@@ -335,10 +335,9 @@ function BarisKomponen({ k, dipilih, onUbah, warnaTeks, garis }: {
   k: KomponenPilih; dipilih: boolean; onUbah: (centang: boolean) => void; warnaTeks: string; garis: string | null
 }) {
   const lunas = k.sisa <= 0
-  const keterangan = lunas ? '' : [
-    k.potongan > 0 ? `${formatRp(k.nominal)} − potongan beasiswa ${formatRp(k.potongan)}` : null,
-    k.terbayar > 0 ? `sudah dibayar ${formatRp(k.terbayar)}` : null,
-  ].filter(Boolean).join(' · ')
+  // Potongan tidak dirinci di halaman wali (permintaan sekolah, 4 Des 2026): yang tampil
+  // hanya harga sesudah potongan. Bendahara tetap melihat rinciannya di Tagihan Aktif.
+  const keterangan = !lunas && k.terbayar > 0 ? `sudah dibayar ${formatRp(k.terbayar)}` : ''
 
   return (
     <label style={{ display: 'flex', alignItems: 'flex-start', gap: 10, padding: '0.55rem 0', borderBottom: garis ?? 'none', cursor: lunas ? 'default' : 'pointer', fontSize: UKURAN_BARIS, color: warnaTeks }}>
