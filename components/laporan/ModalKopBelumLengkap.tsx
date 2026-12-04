@@ -7,9 +7,9 @@ import type { PesanKop } from '@/lib/useKopLaporan'
 
 // Pop up saat laporan tidak bisa diunduh karena isian kop (email, alamat, yayasan,
 // telepon, logo) masih kosong — atau gagal dimuat. Dipakai halaman Laporan dan
-// Pengeluaran.
+// Pengeluaran, dan kwitansi di Tagihan Aktif (`lapis` di atas modal halaman itu).
 
-export const ModalKopBelumLengkap = ({ pesan, onTutup }: { pesan: PesanKop; onTutup: () => void }) => {
+export const ModalKopBelumLengkap = ({ pesan, onTutup, lapis = 300 }: { pesan: PesanKop; onTutup: () => void; lapis?: number }) => {
   useEffect(() => {
     const tekan = (e: KeyboardEvent) => { if (e.key === 'Escape') onTutup() }
     window.addEventListener('keydown', tekan)
@@ -19,7 +19,7 @@ export const ModalKopBelumLengkap = ({ pesan, onTutup }: { pesan: PesanKop; onTu
   return (
     <div
       onClick={onTutup}
-      style={{ position: 'fixed', inset: 0, zIndex: 300, background: 'rgba(15,23,42,0.55)', backdropFilter: 'blur(4px)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '1rem' }}
+      style={{ position: 'fixed', inset: 0, zIndex: lapis, background: 'rgba(15,23,42,0.55)', backdropFilter: 'blur(4px)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '1rem' }}
     >
       <div
         role="alertdialog" aria-modal="true" aria-labelledby="judul-kop-laporan" aria-describedby="teks-kop-laporan"

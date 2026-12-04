@@ -222,7 +222,7 @@ async function urungkan(db: SupabaseClient, sekolahId: string, pembayaranIds: st
 
 async function simpan(
   db: SupabaseClient, sekolahId: string, userId: string, isian: SimpanDiMuka, sekarang: Date,
-): Promise<{ bulan: number }> {
+): Promise<{ bulan: number; pembayaranIds: string[] }> {
   const k    = await muatKonteks(db, sekolahId, isian.siswa_id, sekarang)
   const kini = bulanTahunWIB(sekarang)
 
@@ -316,7 +316,8 @@ async function simpan(
   })
   if (lebihBayar) return gagal(PESAN_BERUBAH, 409, null, bayarIds)
 
-  return { bulan: bagian.length }
+  // Id pembayarannya untuk kwitansi (lib/kwitansiDb)
+  return { bulan: bagian.length, pembayaranIds: bayarIds }
 }
 
 // ── Pembatalan ───────────────────────────────────────────────────────────────
@@ -376,7 +377,7 @@ export async function bacaDiMuka(db: SupabaseClient, sekolahId: string, siswaId:
 /** Catat satu pembayaran yang mencakup bulan yang belum tiba (body = SimpanDiMuka) */
 export async function simpanDiMuka(
   db: SupabaseClient, sekolahId: string, userId: string, body: unknown, sekarang = new Date(),
-): Promise<HasilServer<{ bulan: number }>> {
+): Promise<HasilServer<{ bulan: number; pembayaranIds: string[] }>> {
   const isian = bacaIsian(body)
   if (!isian) return { data: null, error: PESAN_ISIAN, status: 400 }
   return jalankan(() => simpan(db, sekolahId, userId, isian, sekarang))

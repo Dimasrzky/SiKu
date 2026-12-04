@@ -70,6 +70,7 @@ export async function hapusDataOperasional(db: SupabaseClient, sekolahId: string
   await hapus(db, gagal, 'payment_gateway_trx',   q => q.delete().eq('sekolah_id', sekolahId))
   await hapus(db, gagal, 'pembayaran',            q => q.delete().eq('sekolah_id', sekolahId))
   await hapus(db, gagal, 'pembayaran_log',        q => q.delete().eq('sekolah_id', sekolahId))
+  await hapus(db, gagal, 'kwitansi',              q => q.delete().eq('sekolah_id', sekolahId))
   await hapus(db, gagal, 'tagihan_siswa',         q => q.delete().eq('sekolah_id', sekolahId))
   await hapus(db, gagal, 'tagihan',               q => q.delete().eq('sekolah_id', sekolahId))
 

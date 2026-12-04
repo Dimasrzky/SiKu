@@ -4,8 +4,11 @@ import { Suspense, useState, useEffect, useMemo } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import {
   Search, Banknote, ChevronDown, CreditCard, X, Eye, History, Pencil,
-  CheckCircle2, Wallet, Building2, QrCode, TrendingUp,
+  CheckCircle2, Wallet, Building2, QrCode, TrendingUp, ReceiptText, AlertTriangle,
 } from 'lucide-react'
+import { bacaNomorKwitansi, tanggalKwitansi } from '@/lib/kwitansi'
+import { muatKwitansi, petaKwitansi, type KwitansiTersimpan } from '@/lib/kwitansiDb'
+import { ModalKwitansi } from '@/components/pembayaran/ModalKwitansi'
 import { supabase } from '@/lib/supabase'
 import { ambilPerPotong, ambilSemua } from '@/lib/ambilSemua'
 import { dicatatBendahara } from '@/lib/editPembayaran'
@@ -300,6 +303,15 @@ function PembayaranContent() {
   const [edit,         setEdit]         = useState<DisplayRow | null>(null)
   const [kabar,        setKabar]        = useState('')
 
+  // Kwitansi Catat Pembayaran Manual (lib/kwitansiDb): id pembayaran → kwitansinya, kwitansi
+  // yang sedang dibuka untuk dicetak ulang, dan hasil cari nomor kwitansi
+  const [kwitansiPer,   setKwitansiPer]   = useState<Map<string, { id: string; nomor: string }>>(new Map())
+  const [kwitansiBuka,  setKwitansiBuka]  = useState<KwitansiTersimpan | null>(null)
+  const [kwitansiMuat,  setKwitansiMuat]  = useState<string | null>(null)
+  const [kwitansiGalat, setKwitansiGalat] = useState('')
+  const [cariKwitansi,  setCariKwitansi]  = useState<{ nomor: string; status: 'gagal' | 'siap'; hasil: KwitansiTersimpan | null; galat: string } | null>(null)
+  const [namaSekolah,   setNamaSekolah]   = useState('')
+
   // Modal state
   const [modal,        setModal]        = useState<DisplayRow | null>(null)
   const [jumlahBayar,  setJumlahBayar]  = useState('')
@@ -319,7 +331,11 @@ function PembayaranContent() {
       if (!user) return
       const { data: p } = await supabase
         .from('profiles').select('sekolah_id').eq('id', user.id).maybeSingle()
-      if (p?.sekolah_id) setSekolahId(p.sekolah_id as string)
+      if (!p?.sekolah_id) return
+      setSekolahId(p.sekolah_id as string)
+      // Nama sekolah untuk pesan WhatsApp kwitansi
+      const { data: s } = await supabase.from('sekolah').select('nama').eq('id', p.sekolah_id).maybeSingle()
+      setNamaSekolah(((s as { nama: string | null } | null)?.nama ?? '').trim())
     }
     init()
   }, [])
@@ -605,6 +621,48 @@ function PembayaranContent() {
   // karena pilihan yang tidak terlihat
   const kelasDipilih = kelasList.some(k => k.id === filterKelas) ? filterKelas : 'semua'
 
+  // ── Kwitansi ──────────────────────────────────────────────────────────────
+
+  // Kwitansi untuk baris-baris yang tampil — dimuat ulang setiap riwayatnya berubah
+  const kunciBayar = useMemo(
+    () => displayRows.flatMap(r => (r.pembayaran_id ? [r.pembayaran_id] : [])).sort().join(','),
+    [displayRows],
+  )
+  useEffect(() => {
+    if (!sekolahId || !kunciBayar) return
+    let batal = false
+    petaKwitansi(sekolahId, kunciBayar.split(',')).then(peta => { if (!batal) setKwitansiPer(peta) })
+    return () => { batal = true }
+  }, [sekolahId, kunciBayar])
+
+  // Kotak cari berisi nomor kwitansi: dicari di seluruh kwitansi sekolah, periode apa pun
+  const nomorCari = siswaId ? null : bacaNomorKwitansi(search)
+  useEffect(() => {
+    if (!sekolahId || !nomorCari) return
+    let batal = false
+    muatKwitansi(sekolahId, { nomor: nomorCari }).then(r => {
+      if (batal) return
+      setCariKwitansi(r.error !== null
+        ? { nomor: nomorCari, status: 'gagal', hasil: null, galat: r.error }
+        : { nomor: nomorCari, status: 'siap', hasil: r.data, galat: '' })
+    })
+    return () => { batal = true }
+  }, [sekolahId, nomorCari, muatUlang])
+  // Hasil untuk nomor sebelumnya dianggap masih memuat
+  const hasilCari = !nomorCari ? null
+    : cariKwitansi?.nomor === nomorCari ? cariKwitansi
+    : { nomor: nomorCari, status: 'memuat' as const, hasil: null, galat: '' }
+
+  const bukaKwitansi = async (id: string) => {
+    setKwitansiGalat('')
+    setKwitansiMuat(id)
+    const r = await muatKwitansi(sekolahId, { id })
+    setKwitansiMuat(null)
+    if (r.error !== null) { setKwitansiGalat(r.error); return }
+    if (!r.data) { setKwitansiGalat('Kwitansi tidak ditemukan.'); return }
+    setKwitansiBuka(r.data)
+  }
+
   // ── Stats ─────────────────────────────────────────────────────────────────
 
   const stats = useMemo(() => {
@@ -649,13 +707,15 @@ function PembayaranContent() {
       // Riwayat satu siswa: pilihan kelas dan kotak cari tidak tampil, jadi tidak menyaring
       if (siswaId) return true
       if (kelasDipilih !== 'semua' && row.kelas_id !== kelasDipilih) return false
+      // Nomor kwitansi: baris-baris pembayaran kwitansi itu yang ada di periode ini
+      if (nomorCari) return !!row.pembayaran_id && kwitansiPer.get(row.pembayaran_id)?.nomor === nomorCari
       if (search) {
         const q = search.toLowerCase()
         if (!row.siswa_nama.toLowerCase().includes(q) && !(row.siswa_nis ?? '').toLowerCase().includes(q)) return false
       }
       return true
     })
-  }, [displayRows, kelasDipilih, filterMetode, search, siswaId])
+  }, [displayRows, kelasDipilih, filterMetode, search, siswaId, nomorCari, kwitansiPer])
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE))
   const safePage   = Math.min(currentPage, totalPages)
@@ -734,6 +794,9 @@ function PembayaranContent() {
   // terbaca seolah siswa ini belum pernah membayar
   const gagalSiswa  = dataSiswa?.gagal === true
   const pesanKosong = gagalSiswa ? 'Riwayat siswa ini gagal dimuat. Muat ulang halaman untuk mencoba lagi.'
+    : nomorCari ? (hasilCari?.hasil
+      ? 'Pembayaran kwitansi ini tidak ada di periode yang dipilih (atau sudah dihapus). Buka kwitansinya lewat tombol di atas.'
+      : 'Tidak ada pembayaran dengan nomor kwitansi ini.')
     : displayRows.length > 0 ? 'Tidak ada data yang sesuai filter.'
     : !dataSiswa ? `Belum ada pembayaran${periode.bulan ? ` pada ${periode.keterangan}` : ''}.`
     : dataSiswa.nama === null ? 'Siswa tidak ditemukan.'
@@ -960,12 +1023,56 @@ function PembayaranContent() {
                   <input
                     value={search}
                     onChange={e => { setSearch(e.target.value); setCurrentPage(1) }}
-                    placeholder="Cari nama siswa..."
+                    placeholder="Cari nama siswa atau nomor kwitansi (KW-…)"
                     style={{ width:'100%', minWidth: 400, paddingLeft:32, paddingRight:10, paddingTop:'0.45rem', paddingBottom:'0.45rem', border:'2px solid #b3b7bc', borderRadius:8, fontSize:'0.85rem', outline:'none', boxSizing:'border-box', background:'#ffffff' }}
                   />
                 </div>
               )}
             </div>
+
+            {/* Hasil cari nomor kwitansi — di periode mana pun pembayarannya */}
+            {hasilCari && (
+              <div style={{ margin:'0 1rem 0.75rem', border:'1.5px solid #E2E8F0', borderRadius:10, padding:'0.75rem 1rem', display:'flex', alignItems:'center', gap:'0.75rem', flexWrap:'wrap', fontSize:'0.82rem' }}>
+                <ReceiptText size={18} color="#1A2C4E" style={{ flexShrink:0 }} />
+                {hasilCari.status === 'memuat' ? (
+                  <span style={{ color:'#64748B' }}>Mencari kwitansi {hasilCari.nomor}…</span>
+                ) : hasilCari.status === 'gagal' ? (
+                  <span style={{ color:'#DC2626', fontWeight:600 }}>{hasilCari.galat}</span>
+                ) : !hasilCari.hasil ? (
+                  <span style={{ color:'#B91C1C', fontWeight:600 }}>Kwitansi {hasilCari.nomor} tidak ditemukan di sekolah ini.</span>
+                ) : (
+                  <>
+                    <div style={{ flex:1, minWidth:0 }}>
+                      <div style={{ fontWeight:700, color:'#0F172A' }}>
+                        {hasilCari.hasil.data.nomor} · {hasilCari.hasil.data.namaSiswa}{hasilCari.hasil.data.kelas ? ` (${hasilCari.hasil.data.kelas})` : ''}
+                      </div>
+                      <div style={{ color:'#64748B', fontSize:'0.76rem', marginTop:2 }}>
+                        {formatRp(hasilCari.hasil.data.total)} · dibayar {tanggalKwitansi(hasilCari.hasil.data.tanggalBayar)}
+                        {hasilCari.hasil.tanda && (
+                          <span style={{ marginLeft:6, background:'#FEE2E2', color:'#B91C1C', borderRadius:20, padding:'0.1rem 0.5rem', fontWeight:700, fontSize:'0.7rem' }}>
+                            {hasilCari.hasil.tanda === 'dibatalkan' ? 'Dibatalkan' : 'Diubah sesudah terbit'}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                    <button type="button" onClick={() => setKwitansiBuka(hasilCari.hasil)} className="fp-tekan"
+                      style={{ display:'inline-flex', alignItems:'center', gap:6, background:'#1A2C4E', color:'#fff', border:'none', borderRadius:8, padding:'0.45rem 0.8rem', fontSize:'0.78rem', fontWeight:700, cursor:'pointer', fontFamily:'inherit', whiteSpace:'nowrap' }}>
+                      <ReceiptText size={14} /> Lihat kwitansi
+                    </button>
+                  </>
+                )}
+              </div>
+            )}
+
+            {kwitansiGalat && (
+              <div role="alert" style={{ margin:'0 1rem 0.75rem', display:'flex', alignItems:'center', gap:8, background:'#FEF2F2', border:'1.5px solid #FECACA', borderRadius:10, padding:'0.6rem 0.9rem', fontSize:'0.8rem', fontWeight:600, color:'#B91C1C' }}>
+                <AlertTriangle size={15} style={{ flexShrink:0 }} />
+                <span style={{ flex:1 }}>{kwitansiGalat}</span>
+                <button type="button" onClick={() => setKwitansiGalat('')} aria-label="Tutup" style={{ background:'none', border:'none', padding:2, display:'flex', color:'#B91C1C', cursor:'pointer' }}>
+                  <X size={15} />
+                </button>
+              </div>
+            )}
 
             {/* Table */}
             {gagalSiswa || filtered.length === 0 ? (
@@ -1065,6 +1172,16 @@ function PembayaranContent() {
                                   <Pencil size={14} />
                                 </button>
                               )}
+                              {row.pembayaran_id && kwitansiPer.has(row.pembayaran_id) && (() => {
+                                const kw = kwitansiPer.get(row.pembayaran_id)!
+                                return (
+                                  <button type="button" onClick={() => { void bukaKwitansi(kw.id) }} disabled={kwitansiMuat !== null}
+                                    title={`Kwitansi ${kw.nomor}`} aria-label={`Kwitansi ${kw.nomor} ${row.siswa_nama}`} className="fp-tekan"
+                                    style={{ width:30, height:30, display:'flex', alignItems:'center', justifyContent:'center', background:'none', border:'1px solid #E2E8F0', borderRadius:8, cursor: kwitansiMuat ? 'wait' : 'pointer', color:'#1A2C4E', padding:0, opacity: kwitansiMuat === kw.id ? 0.5 : 1 }}>
+                                    <ReceiptText size={14} />
+                                  </button>
+                                )
+                              })()}
                             </div>
                           </td>
                         </tr>
@@ -1141,6 +1258,11 @@ function PembayaranContent() {
           siswa={{ nama: edit.siswa_nama, nis: edit.siswa_nis, kelas: edit.kelas_nama, warna: edit.kelas_warna, inisial: getInitials(edit.siswa_nama) }}
           onTutup={tutupEdit}
         />
+      )}
+
+      {kwitansiBuka && (
+        <ModalKwitansi jenis="arsip" key={kwitansiBuka.id} kwitansi={kwitansiBuka} sekolahId={sekolahId}
+          namaSekolah={namaSekolah} onTutup={() => setKwitansiBuka(null)} />
       )}
 
       {/* ── Modal Catat Pembayaran ─────────────────────────────────────────── */}

@@ -10,6 +10,16 @@ import { muatLogoSekolah } from './logoSekolahKlien'
 
 export type FormatUnduhan = 'pdf' | 'excel'
 
+/**
+ * Laporan PDF/Excel, atau kwitansi pembayaran manual (PDF berkop, Tagihan Aktif — 4 Des
+ * 2026). Kwitansi hanya ditandatangani bendahara, jadi isian tanda tangan yang wajib
+ * hanya kota dan nama bendahara.
+ */
+export type JenisKop = FormatUnduhan | 'kwitansi'
+
+/** Sebutan dokumen di pop up isian kop yang belum lengkap */
+const dokumenKop = (jenis: JenisKop) => (jenis === 'kwitansi' ? 'kwitansi' : 'laporan')
+
 /** Blok tanda tangan di akhir laporan PDF */
 export interface TandaTangan {
   /** Kota/kabupaten di depan tanggal, mis. "Bantul" */
@@ -91,16 +101,17 @@ function daftarKata(kata: string[]): string {
 const ISIAN_TANDA_TANGAN = new Set(['nama kepala sekolah', 'nama ketua yayasan', 'kota/kabupaten', 'nama bendahara'])
 
 /** Judul pop up menurut bagian yang belum lengkap: kop, tanda tangan, atau keduanya */
-export function judulBelumLengkap(kurang: string[]): string {
+export function judulBelumLengkap(kurang: string[], jenis: JenisKop = 'pdf'): string {
+  const dok = jenis === 'kwitansi' ? 'Kwitansi' : 'Laporan'
   const ttd = kurang.filter(k => ISIAN_TANDA_TANGAN.has(k)).length
-  if (ttd === 0) return 'Kop Laporan Belum Lengkap'
-  if (ttd === kurang.length) return 'Tanda Tangan Laporan Belum Lengkap'
-  return 'Kop & Tanda Tangan Laporan Belum Lengkap'
+  if (ttd === 0) return `Kop ${dok} Belum Lengkap`
+  if (ttd === kurang.length) return `Tanda Tangan ${dok} Belum Lengkap`
+  return `Kop & Tanda Tangan ${dok} Belum Lengkap`
 }
 
 /** Teks pop up saat isian kop belum lengkap — kalimat dari user */
-export function pesanKopBelumLengkap(kurang: string[]): string {
-  return `Tidak bisa download laporan dikarenakan ${daftarKata(kurang)} masih kosong, silahkan isi terlebih dahulu.`
+export function pesanKopBelumLengkap(kurang: string[], jenis: JenisKop = 'pdf'): string {
+  return `Tidak bisa download ${dokumenKop(jenis)} dikarenakan ${daftarKata(kurang)} masih kosong, silahkan isi terlebih dahulu.`
 }
 
 /** Kolom kop/tanda tangan belum dibuat — SQL kop laporan (31 Okt 2026) belum dijalankan */
@@ -154,7 +165,7 @@ async function bacaGambar(dataUrl: string | null): Promise<GambarKop | null> {
  * boleh belum diunggah; yang sudah diunggah tetapi gagal dimuat menghentikan unduhan.
  * Isian tanda tangan hanya diperiksa untuk unduhan PDF.
  */
-export async function muatKopLaporan(sekolahId: string, format: FormatUnduhan): Promise<Hasil<KopLaporan>> {
+export async function muatKopLaporan(sekolahId: string, format: JenisKop): Promise<Hasil<KopLaporan>> {
   const [{ data, error }, bendahara] = await Promise.all([
     supabase
       .from('sekolah')
@@ -168,8 +179,8 @@ export async function muatKopLaporan(sekolahId: string, format: FormatUnduhan): 
     return {
       data: null,
       error: kolomBelumAda(error)
-        ? 'Kop laporan belum bisa dipakai karena kolom data sekolah (email, logo, tanda tangan) belum dibuat di database.'
-        : 'Data kop laporan gagal dimuat. Periksa koneksi lalu coba lagi.',
+        ? `Kop ${dokumenKop(format)} belum bisa dipakai karena kolom data sekolah (email, logo, tanda tangan) belum dibuat di database.`
+        : `Data kop ${dokumenKop(format)} gagal dimuat. Periksa koneksi lalu coba lagi.`,
     }
   }
   const s = data as SekolahKop | null
@@ -220,6 +231,9 @@ export async function muatKopLaporan(sekolahId: string, format: FormatUnduhan): 
   if (format === 'pdf') {
     if (!tandaTangan.kepala)       kurang.push('nama kepala sekolah')
     if (!tandaTangan.ketuaYayasan) kurang.push('nama ketua yayasan')
+    if (!tandaTangan.kota)         kurang.push('kota/kabupaten')
+    if (!tandaTangan.bendahara)    kurang.push('nama bendahara')
+  } else if (format === 'kwitansi') {
     if (!tandaTangan.kota)         kurang.push('kota/kabupaten')
     if (!tandaTangan.bendahara)    kurang.push('nama bendahara')
   }

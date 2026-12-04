@@ -33,6 +33,8 @@ import { SkeletonTagihanAktif } from '@/components/skeleton/SkeletonTagihan'
 import { usePengingatManual } from '@/lib/usePengingatManual'
 import { ModalTunggakanAwal, type SiswaTunggakan } from '@/components/ModalTunggakanAwal'
 import { BulanBerikutnya } from '@/components/pembayaran/BulanBerikutnya'
+import { ModalKwitansi } from '@/components/pembayaran/ModalKwitansi'
+import { nomorKwitansi, type DataKwitansi } from '@/lib/kwitansi'
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
@@ -300,6 +302,8 @@ function TagihanAktifContent() {
   const [catatCatatan,   setCatatCatatan]   = useState('')
   const [catatSearching, setCatatSearching] = useState(false)
   const [catatSaving,    setCatatSaving]    = useState(false)
+  // Kwitansi pembayaran yang baru tersimpan — kotak "Pembayaran Tersimpan" (ModalKwitansi)
+  const [kwitansi,       setKwitansi]       = useState<{ data: DataKwitansi; noWa: string | null; siswaId: string; pembayaranIds: string[] } | null>(null)
 
   // Modal 2/3 — Detail extras
   const [detailBeasiswa,   setDetailBeasiswa]   = useState<DetailBeasiswaRow[]>([])
@@ -1037,6 +1041,30 @@ function TagihanAktifContent() {
     setCatatGalat('')
     setCatatSaving(true)
 
+    // Kwitansi dari isian yang sama, disusun sebelum modal dikosongkan. Rinciannya memakai
+    // aturan pembagian yang juga dipakai saat menyimpan (di sini dan di server bayar di
+    // muka): bulan terlama dulu, lalu urutan komponen.
+    const kwitansiBaru = {
+      data: {
+        nomor:        nomorKwitansi(catatTanggal),
+        namaSiswa:    catatSelected.nama,
+        nis:          catatSelected.nis,
+        kelas:        catatSelected.kelas?.nama ?? null,
+        namaWali:     catatSelected.nama_wali?.trim() || null,
+        tanggalBayar: catatTanggal,
+        metode:       catatMetode,
+        catatan:      catatCatatan.trim() || null,
+        rincian:      bagiPerUnit(catatUnitDipilih, jumlah).map(({ unit, jumlah: bayar }) => ({
+          label: labelUnit(unit), jumlah: bayar, sisa: unit.sisa - bayar,
+        })),
+        total:        jumlah,
+        // Diisi lib/kwitansiDb saat kwitansinya disimpan
+        penerima:     null,
+      },
+      noWa:    catatSelected.no_wa?.trim() || null,
+      siswaId: catatSelected.id,
+    }
+
     // Ada bulan yang belum tiba: server yang membuat tagihannya bersama pembayarannya, dan
     // seluruh pembayaran ini (juga untuk tagihan yang sudah terbit) dicatat di sana sekaligus
     const depan = new Set(catatDepan.bulan.map(b => b.id))
@@ -1046,11 +1074,12 @@ function TagihanAktifContent() {
         pilihan:  catatUnitDipilih.map(u => ({ tagihan_id: u.tagihan_id, tagihan_item_id: u.tagihan_item_id })),
         batas:    catatBatas, jumlah, tanggal: catatTanggal, metode: catatMetode, catatan: catatCatatan,
       }
-      const r = await panggilDiMuka<{ bulan: number }>('POST', '', kiriman)
+      const r = await panggilDiMuka<{ bulan: number; pembayaranIds: string[] }>('POST', '', kiriman)
       setCatatSaving(false)
       if (!r.data) { setCatatGalat(r.error ?? 'Pembayaran gagal disimpan.'); return }
       resetCatatModal()
       setShowCatatModal(false)
+      setKwitansi({ ...kwitansiBaru, pembayaranIds: r.data.pembayaranIds })
       loadTagihan(sekolahId, bulanIni, tahunIni)
       return
     }
@@ -1060,7 +1089,7 @@ function TagihanAktifContent() {
     // Dibagi dengan aturan halaman bayar wali dan verifikasi bukti: bulan terlama dulu, lalu
     // urutan komponen. Satu baris per tagihan beserta komponen yang ditutupnya (null untuk
     // tagihan yang dibayar utuh), disisipkan dalam satu perintah supaya tidak tercatat separuh.
-    const { error } = await supabase.from('pembayaran').insert(bagiKeTagihan(catatUnitDipilih, jumlah).map(b => ({
+    const { data: tersimpan, error } = await supabase.from('pembayaran').insert(bagiKeTagihan(catatUnitDipilih, jumlah).map(b => ({
       // Tanpa tagihan_siswa_id: kolom lama itu ber-FK ke tabel tagihan_siswa yang sudah
       // tidak dipakai (kosong), jadi id tagihan apa pun ditolak. Sama dengan halaman
       // Pembayaran dan verifikasi bukti, yang hanya mengisi tagihan_id.
@@ -1074,13 +1103,14 @@ function TagihanAktifContent() {
       catatan:       catatCatatan || null,
       status:        'terkonfirmasi',
       created_by:    user?.id ?? null,
-    })))
+    }))).select('id')
     if (error) { alert('Gagal menyimpan: ' + error.message); setCatatSaving(false); return }
     // Status tagihan dihitung database dari pembayaran yang tercatat (trigger
     // pembayaran_segarkan_status), bukan ditulis dari sini
     resetCatatModal()
     setShowCatatModal(false)
     setCatatSaving(false)
+    setKwitansi({ ...kwitansiBaru, pembayaranIds: ((tersimpan ?? []) as { id: string }[]).map(p => p.id) })
     loadTagihan(sekolahId, bulanIni, tahunIni)
   }
 
@@ -1967,6 +1997,13 @@ function TagihanAktifContent() {
             </div>
           </div>
         </div>
+      )}
+
+      {/* ── Kwitansi sesudah Catat Pembayaran Manual tersimpan ─────────────── */}
+      {kwitansi && (
+        <ModalKwitansi jenis="baru" data={kwitansi.data} noWa={kwitansi.noWa} siswaId={kwitansi.siswaId}
+          pembayaranIds={kwitansi.pembayaranIds} sekolahId={sekolahId}
+          namaSekolah={namaSekolah} onTutup={() => setKwitansi(null)} />
       )}
 
       {/* ── Modal 2/3: Detail Siswa ────────────────────────────────────────── */}
