@@ -8,6 +8,7 @@ import type { PotonganBeasiswa } from './hitungUlangTagihan'
 import { periodeDariISO, periodeIndex } from './komponenTagihan'
 import { berlakuDiBulan, KOLOM_MASA, type MasaPotongan } from './masaPotongan'
 import { belumTiba } from './metrikLaporan'
+import { metodeSah } from './metodeBayar'
 import { bacaSiswaIds } from './pengingat/permintaan'
 import { bulanTahunWIB } from './pengingat/waktu'
 import { bacaPilihan, bagiKeTagihan, pilihanPersis, rincianKomponen, unitBayar } from './rincianKomponen'
@@ -179,7 +180,6 @@ async function muatKonteks(db: SupabaseClient, sekolahId: string, siswaId: strin
 // ── Penyimpanan ──────────────────────────────────────────────────────────────
 
 const POLA_TANGGAL = /^\d{4}-\d{2}-\d{2}$/
-const METODE: readonly string[] = ['tunai', 'transfer', 'qris']
 
 function bacaIsian(body: unknown): SimpanDiMuka | null {
   if (!body || typeof body !== 'object') return null
@@ -192,10 +192,10 @@ function bacaIsian(body: unknown): SimpanDiMuka | null {
   // 31 Februari dibaca JavaScript sebagai 3 Maret
   const tanggal = new Date(`${r.tanggal}T00:00:00Z`)
   if (Number.isNaN(tanggal.getTime()) || tanggal.toISOString().slice(0, 10) !== r.tanggal) return null
-  if (typeof r.metode !== 'string' || !METODE.includes(r.metode)) return null
+  if (!metodeSah(r.metode)) return null
   return {
     siswa_id: siswa[0], pilihan, jumlah: r.jumlah as number, batas: r.batas as number, tanggal: r.tanggal,
-    metode: r.metode as SimpanDiMuka['metode'],
+    metode: r.metode,
     catatan: typeof r.catatan === 'string' ? r.catatan.trim().slice(0, 500) : '',
   }
 }

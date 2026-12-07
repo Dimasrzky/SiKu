@@ -3,6 +3,7 @@
 import { TrendingUp, PieChart, CalendarCheck, AlertTriangle } from 'lucide-react'
 import { formatRupiah as fmt, formatPersen } from '@/lib/formatLaporan'
 import type { RingkasanMetrik } from '@/lib/metrikLaporan'
+import type { PemasukanPeriode } from '@/lib/posisiLaporan'
 import { sKartu, sKepalaKartu, sJudulKartu, sIkonKartu, sNilaiKartu, sKetKartu, sBarisKartu } from './gayaLaporan'
 
 /**
@@ -11,12 +12,12 @@ import { sKartu, sKepalaKartu, sJudulKartu, sIkonKartu, sNilaiKartu, sKetKartu, 
  * Halaman Laporan utama memakai KartuRingkasanUtama (RingkasanUtama.tsx): tiga kartu
  * tanpa Ketepatan waktu — di level Kelas, status "Lancar" dibaca dari ketepatan waktu.
  */
-export function KartuRingkasan({ ringkasan, pemasukan, diMuka }: {
+export function KartuRingkasan({ ringkasan, pemasukan, posisiPer }: {
   ringkasan: RingkasanMetrik
-  /** Termasuk `diMuka` */
-  pemasukan: { total: number; transaksi: number }
-  /** Bagian pemasukan untuk bulan yang belum tiba (lib/bayarDiMuka) */
-  diMuka:    number
+  /** Menurut tanggal bayar (lib/posisiLaporan) */
+  pemasukan: PemasukanPeriode
+  /** "31 Oktober 2026" untuk periode yang sudah berakhir; null = posisi hari ini */
+  posisiPer: string | null
 }) {
   return (
     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(230px, 1fr))', gap: '1.25rem', marginBottom: '0.9rem' }}>
@@ -31,7 +32,7 @@ export function KartuRingkasan({ ringkasan, pemasukan, diMuka }: {
         </div>
         <div style={sNilaiKartu}>{fmt(pemasukan.total)}</div>
         <div style={sKetKartu}>Dari {pemasukan.transaksi} transaksi</div>
-        {diMuka > 0 && <div style={sKetKartu}>Termasuk {fmt(diMuka)} dibayar di muka</div>}
+        {pemasukan.diMuka > 0 && <div style={sKetKartu}>Termasuk {fmt(pemasukan.diMuka)} dibayar di muka</div>}
       </div>
 
       {/* Tingkat Pelunasan — hanya tagihan yang sudah jatuh tempo */}
@@ -85,7 +86,8 @@ export function KartuRingkasan({ ringkasan, pemasukan, diMuka }: {
             <AlertTriangle size={16} color="#EF4444" />
           </div>
         </div>
-        <div style={{ ...sNilaiKartu, marginBottom: '0.75rem' }}>{fmt(ringkasan.tunggakanBerjalan)}</div>
+        <div style={{ ...sNilaiKartu, marginBottom: posisiPer ? '0.2rem' : '0.75rem' }}>{fmt(ringkasan.tunggakanBerjalan)}</div>
+        {posisiPer && <div style={{ ...sKetKartu, marginBottom: '0.6rem' }}>Posisi per {posisiPer}</div>}
         <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
           <div style={sBarisKartu}>
             <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>

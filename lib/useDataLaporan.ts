@@ -63,6 +63,8 @@ export interface PembayaranLaporan {
   tanggal_bayar: string
   /** Komponen yang dibayar (lib/rincianKomponen); null = tanpa rincian */
   alokasi:       unknown
+  /** Bagian kunci baris tabel Pembayaran — "Dari N transaksi" (lib/posisiLaporan) */
+  metode:        string | null
 }
 
 const TA_SELECT = 'id, nama, tanggal_mulai, tanggal_selesai, semester_ganjil_mulai, semester_ganjil_selesai, semester_genap_mulai, semester_genap_selesai'
@@ -114,7 +116,7 @@ export function useDataLaporan(opsi: { siswaId?: string } = {}) {
         }),
         ambilSemua<PembayaranLaporan>((dari, sampai) => {
           let q = supabase.from('pembayaran')
-            .select('tagihan_id, jumlah, tanggal_bayar, alokasi')
+            .select('tagihan_id, jumlah, tanggal_bayar, alokasi, metode')
             .eq('sekolah_id', sekolahId)
           if (siswaId) q = q.eq('siswa_id', siswaId)
           return q.order('id').range(dari, sampai)

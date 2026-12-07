@@ -1,5 +1,6 @@
 import { gabungKomponenSiswa, type KomponenIndividu } from './hitungUlangTagihan'
 import type { KolomPembayaran, TagihanDasar } from './metrikLaporan'
+import type { MetodeBayar } from './metodeBayar'
 import type { PilihanBayar } from './rincianKomponen'
 import type { TagihanBayar } from './tagihanTertagih'
 
@@ -63,7 +64,7 @@ export interface SimpanDiMuka {
   jumlah:   number
   /** 'YYYY-MM-DD' */
   tanggal:  string
-  metode:   'tunai' | 'transfer' | 'qris'
+  metode:   MetodeBayar
   catatan:  string
 }
 

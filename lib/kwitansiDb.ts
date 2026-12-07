@@ -142,7 +142,7 @@ export async function muatKwitansi(
   const ids = await idTerkini(sekolahId, row.pembayaran_ids)
   if (ids.error !== null) return ids
   const [bayarRes, logRes, noWa] = await Promise.all([
-    supabase.from('pembayaran').select('id, tagihan_id, jumlah, alokasi, tanggal_bayar')
+    supabase.from('pembayaran').select('id, tagihan_id, jumlah, alokasi, tanggal_bayar, metode')
       .eq('sekolah_id', sekolahId).in('id', ids.data).limit(ids.data.length),
     supabase.from('pembayaran_log').select('id').eq('sekolah_id', sekolahId)
       .overlaps('pembayaran_ids', ids.data).gt('created_at', row.created_at).limit(1),

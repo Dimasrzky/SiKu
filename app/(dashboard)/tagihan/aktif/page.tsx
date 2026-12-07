@@ -34,6 +34,8 @@ import { usePengingatManual } from '@/lib/usePengingatManual'
 import { ModalTunggakanAwal, type SiswaTunggakan } from '@/components/ModalTunggakanAwal'
 import { BulanBerikutnya } from '@/components/pembayaran/BulanBerikutnya'
 import { ModalKwitansi } from '@/components/pembayaran/ModalKwitansi'
+import { PilihMetode } from '@/components/pembayaran/PilihMetode'
+import { labelMetodeBayar, type MetodeBayar } from '@/lib/metodeBayar'
 import { nomorKwitansi, type DataKwitansi } from '@/lib/kwitansi'
 
 // ── Constants ─────────────────────────────────────────────────────────────────
@@ -298,7 +300,7 @@ function TagihanAktifContent() {
   const [catatGalat,     setCatatGalat]     = useState('')
   const [catatJumlah,    setCatatJumlah]    = useState('')
   const [catatTanggal,   setCatatTanggal]   = useState('')
-  const [catatMetode,    setCatatMetode]    = useState<'tunai' | 'transfer' | 'qris'>('tunai')
+  const [catatMetode,    setCatatMetode]    = useState<MetodeBayar>('tunai')
   const [catatCatatan,   setCatatCatatan]   = useState('')
   const [catatSearching, setCatatSearching] = useState(false)
   const [catatSaving,    setCatatSaving]    = useState(false)
@@ -1793,7 +1795,7 @@ function TagihanAktifContent() {
                         <div>
                           <div style={{ fontSize: '0.82rem', fontWeight: 600, color: '#1A2C4E' }}>Pembayaran ke-{i + 1}</div>
                           <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>
-                            {new Date(r.tanggal_bayar).toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' })} &bull; {r.metode.charAt(0).toUpperCase() + r.metode.slice(1)}
+                            {new Date(r.tanggal_bayar).toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' })} &bull; {labelMetodeBayar(r.metode)}
                           </div>
                         </div>
                         <span style={{ fontSize: '0.875rem', fontWeight: 700, color: '#1A2C4E' }}>{formatRp(r.jumlah)}</span>
@@ -1948,6 +1950,14 @@ function TagihanAktifContent() {
                   </div>
                 </div>
 
+                <div style={{ marginBottom: '1rem' }}>
+                  <div style={{ fontSize: '0.8rem', fontWeight: 700, color: '#374151', marginBottom: '0.35rem' }}>Metode pembayaran</div>
+                  <PilihMetode nilai={catatMetode} ubah={setCatatMetode} terkunci={catatSaving} />
+                  <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)', marginTop: '0.2rem' }}>
+                    ⓘ Pilih QRIS, transfer, atau VA kalau orang tua membayar non-tunai di sekolah — tertulis di kwitansi
+                  </div>
+                </div>
+
                 {/* Pembayaran sebagian: ke mana uangnya dicatat, dengan aturan yang dipakai saat menyimpan */}
                 {catatPembagian.length > 0 && (
                   <div style={{ background: '#F8FAFC', border: '1.5px solid #E2E8F0', borderRadius: 10, padding: '0.65rem 1rem', marginBottom: '1rem' }}>
@@ -1974,7 +1984,7 @@ function TagihanAktifContent() {
                     onChange={e => setCatatCatatan(e.target.value)}
                     style={{ ...sInput, width: '100%', boxSizing: 'border-box' as const, border: '1.5px solid #E2E8F0', borderRadius: 10, resize: 'none', fontFamily: 'inherit' }}
                   />
-                  <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)', marginTop: '0.2rem' }}>ⓘ Catatan tambahan seperti metode pembayaran atau siapa penerima pembayaran</div>
+                  <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)', marginTop: '0.2rem' }}>ⓘ Catatan tambahan seperti siapa penerima pembayaran atau rekening tujuan</div>
                 </div>
 
                 {catatGalat && (
@@ -2073,7 +2083,7 @@ function TagihanAktifContent() {
                     <div>
                       <div style={{ fontSize: '0.82rem', fontWeight: 600, color: '#1A2C4E' }}>Pembayaran ke-{i + 1}</div>
                       <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>
-                        {new Date(r.tanggal_bayar).toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' })} &bull; {r.metode.charAt(0).toUpperCase() + r.metode.slice(1)}
+                        {new Date(r.tanggal_bayar).toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' })} &bull; {labelMetodeBayar(r.metode)}
                       </div>
                     </div>
                     <span style={{ fontSize: '0.875rem', fontWeight: 700, color: '#1A2C4E' }}>{formatRp(r.jumlah)}</span>

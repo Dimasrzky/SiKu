@@ -12,6 +12,7 @@ import { ModalKwitansi } from '@/components/pembayaran/ModalKwitansi'
 import { supabase } from '@/lib/supabase'
 import { ambilPerPotong, ambilSemua } from '@/lib/ambilSemua'
 import { dicatatBendahara } from '@/lib/editPembayaran'
+import { lewatGateway } from '@/lib/metodeBayar'
 import { periodeDariISO, periodeIndex, TA_PERIODE_SELECT } from '@/lib/komponenTagihan'
 import { muatRingkasanPeriode, RINGKASAN_PERIODE_KOSONG, type RingkasanPeriode } from '@/lib/ringkasanPeriode'
 import { bulanPembanding, labelRentangBulan, memuatHariIni, rentangBayar, ringkasBulanan } from '@/lib/periodePembayaran'
@@ -735,13 +736,15 @@ function PembayaranContent() {
     const { total, masuk } = dataTetap?.ringkasan ?? RINGKASAN_PERIODE_KOSONG
     const pctLunas      = total > 0 ? Math.round(masuk / total * 100) : 0
     const sisBelumMasuk = Math.max(0, total - masuk)
-    // Pemasukan = uang yang masuk pada periode itu, tagihan bulan apa pun — sama dengan isi tabel
+    // Pemasukan = uang yang masuk pada periode itu, tagihan bulan apa pun — sama dengan isi
+    // tabel dan Total pemasukan Laporan. Dipilah menurut CARA uang masuk, bukan metodenya
+    // (keputusan user 7 Des 2026): Gateway = dibayar orang tua lewat tautan bayar SiKu;
+    // Manual = dicatat sekolah atau bukti transfer yang diverifikasi, termasuk QRIS/transfer
+    // yang dibayar langsung di sekolah.
     const pembayaran    = riwayat.map(r => r.pembayaran)
-    const gateway       = pembayaran.filter(p => ['qris','va','transfer'].includes(p.metode))
-    const manual        = pembayaran.filter(p => p.metode === 'tunai')
-    const gatewayTotal  = gateway.reduce((s,p) => s + p.jumlah, 0)
-    const manualTotal   = manual.reduce((s,p) => s + p.jumlah, 0)
-    const totalPemasukan = gatewayTotal + manualTotal
+    const gatewayTotal  = pembayaran.filter(lewatGateway).reduce((s,p) => s + p.jumlah, 0)
+    const totalPemasukan = pembayaran.reduce((s,p) => s + p.jumlah, 0)
+    const manualTotal   = totalPemasukan - gatewayTotal
     const nilaiBanding  = isiPeriode?.pembanding ?? 0
     const trendPct = nilaiBanding > 0
       ? Math.round(((totalPemasukan - nilaiBanding) / nilaiBanding) * 100)
@@ -749,7 +752,7 @@ function PembayaranContent() {
     const trendUp = trendPct >= 0
     return {
       pctLunas, gatewayTotal, manualTotal, totalPemasukan, sisBelumMasuk, trendPct, trendUp, nilaiBanding,
-      bulanan: ringkasBulanan([...gateway, ...manual], periode, sekarang),
+      bulanan: ringkasBulanan(pembayaran, periode, sekarang),
     }
   }, [riwayat, isiPeriode, dataTetap, periode, sekarang])
 

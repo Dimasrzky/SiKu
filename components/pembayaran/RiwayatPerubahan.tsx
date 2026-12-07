@@ -3,6 +3,7 @@
 import { supabase } from '@/lib/supabase'
 import { labelIsiLog, SELECT_LOG, type IsiLog, type LogPembayaran } from '@/lib/editPembayaran'
 import { formatRupiah } from '@/lib/formatLaporan'
+import { labelMetodeBayar } from '@/lib/metodeBayar'
 
 // "Riwayat perubahan" di modal detail pembayaran: isi sebelum dan sesudah setiap edit,
 // siapa yang mengubah, dan alasannya. Pembayaran yang dihapus tidak punya baris di halaman
@@ -31,7 +32,7 @@ const waktu = (iso: string): string => new Date(iso).toLocaleString('id-ID', {
 })
 
 const ringkas = (isi: IsiLog): string =>
-  `${formatRupiah(isi.jumlah)} untuk ${labelIsiLog(isi)}, dibayar ${tanggal(isi.tanggal_bayar)}`
+  `${formatRupiah(isi.jumlah)} untuk ${labelIsiLog(isi)}, dibayar ${tanggal(isi.tanggal_bayar)}${isi.metode ? ` · ${labelMetodeBayar(isi.metode)}` : ''}`
 
 const Isi = ({ label, baris }: { label: string; baris: IsiLog[] }) => (
   <div style={{ display: 'flex', gap: 8, fontSize: '0.76rem', color: '#475569', lineHeight: 1.5, marginTop: 4 }}>

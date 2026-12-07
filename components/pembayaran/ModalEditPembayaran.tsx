@@ -11,6 +11,8 @@ import { formatRupiah } from '@/lib/formatLaporan'
 import { bagiPerUnit, kunciUnit, labelUnit, tanggalWIB } from '@/lib/rincianKomponen'
 import { labelBulan } from '@/lib/tunggakanAwal'
 import { BlokTeks, giliran } from '@/components/skeleton/Blok'
+import { PilihMetode } from '@/components/pembayaran/PilihMetode'
+import { labelMetodeBayar, metodeSah, type MetodeBayar } from '@/lib/metodeBayar'
 
 // Isi tombol pensil di halaman Pembayaran: mengubah atau menghapus satu pembayaran yang
 // dicatat bendahara (aturannya di lib/editPembayaran). Susunannya mengikuti Catat Pembayaran
@@ -86,6 +88,8 @@ export const ModalEditPembayaran = ({ pembayaranId, siswa, onTutup }: {
   const [dipilih, setDipilih] = useState<Set<string>>(new Set())
   const [jumlah,  setJumlah]  = useState('')
   const [tanggal, setTanggal] = useState('')
+  // Metode lama di luar daftar tidak menyala sampai bendahara memilih salah satu
+  const [metode,  setMetode]  = useState<MetodeBayar | null>(null)
   const [alasan,  setAlasan]  = useState('')
 
   const [menghapus, setMenghapus] = useState(false)
@@ -106,6 +110,7 @@ export const ModalEditPembayaran = ({ pembayaranId, siswa, onTutup }: {
       setDipilih(new Set(d.awal.map(kunciUnit)))
       setJumlah(String(d.jumlah))
       setTanggal(d.tanggal)
+      setMetode(metodeSah(d.metode) ? d.metode : null)
     }
     muat()
     return () => { batal = true }
@@ -131,7 +136,8 @@ export const ModalEditPembayaran = ({ pembayaranId, siswa, onTutup }: {
   // Komponen dan jumlahnya sama: pembagian uang yang tercatat tidak dihitung ulang
   const isiTetap     = data !== null && nilai === data.jumlah && samaIsi(dipilih, awal)
   const tanggalBeda  = data !== null && tanggal !== data.tanggal
-  const berubah      = data !== null && (!isiTetap || tanggalBeda)
+  const metodeBeda   = data !== null && metode !== null && metode !== data.metode
+  const berubah      = data !== null && (!isiTetap || tanggalBeda || metodeBeda)
   const pembagian    = isiTetap ? [] : bagiPerUnit(unitDipilih, nilai)
   const tidakKebagian = isiTetap || nilai <= 0 ? [] : unitDipilih.filter(u => !pembagian.some(b => b.unit === u))
   const sesudah      = isiTetap ? data?.sebelum ?? [] : pembagian.map(b => ({ label: labelUnit(b.unit), jumlah: b.jumlah }))
@@ -165,9 +171,10 @@ export const ModalEditPembayaran = ({ pembayaranId, siswa, onTutup }: {
       : !isiTetap && nilai > batas ? `Jumlahnya melebihi sisa yang dicentang (${formatRupiah(batas)}).`
       : !tanggal ? 'Isi tanggal bayarnya.'
       : tanggalBeda && tanggal > tanggalWIB(new Date()) ? 'Tanggal bayar tidak boleh di masa depan.'
+      : !metode ? 'Pilih metode pembayarannya.'
       : alasan.trim().length < MIN_ALASAN ? `Isi alasannya, paling sedikit ${MIN_ALASAN} huruf.`
       : ''
-    if (pesan) { setGalat(pesan); return }
+    if (pesan || !metode) { setGalat(pesan || 'Pilih metode pembayarannya.'); return }
 
     setMenyimpan(true)
     setGalat('')
@@ -175,7 +182,7 @@ export const ModalEditPembayaran = ({ pembayaranId, siswa, onTutup }: {
       versi:   data.versi,
       pilihan: isiTetap ? null : unitDipilih.map(u => ({ tagihan_id: u.tagihan_id, tagihan_item_id: u.tagihan_item_id })),
       batas:   isiTetap ? 0 : batas,
-      jumlah:  nilai, tanggal, alasan: alasan.trim(),
+      jumlah:  nilai, tanggal, metode, alasan: alasan.trim(),
     })
     setMenyimpan(false)
     if (hasil.error !== null) { setGalat(hasil.error); setUsang(lama => lama || hasil.usang); return }
@@ -259,6 +266,12 @@ export const ModalEditPembayaran = ({ pembayaranId, siswa, onTutup }: {
         </div>
       </div>
 
+      <div style={{ marginBottom: '1rem' }}>
+        <div style={{ fontSize: '0.8rem', fontWeight: 700, color: '#374151', marginBottom: '0.35rem' }}>Metode pembayaran</div>
+        <PilihMetode nilai={metode} ubah={m => { setMetode(m); setGalat('') }} terkunci={menyimpan} />
+        <div style={sKeterangan}>Kwitansi pembayaran ini ikut memakai metode yang baru.</div>
+      </div>
+
       {kotakAlasan('Contoh: Salah pilih bulan, seharusnya SPP Juli')}
 
       {berubah && (
@@ -270,6 +283,7 @@ export const ModalEditPembayaran = ({ pembayaranId, siswa, onTutup }: {
             ['Untuk', !isiTetap, daftarIsi(d.sebelum), daftarIsi(sesudah)],
             ['Jumlah', nilai !== d.jumlah, formatRupiah(d.jumlah), formatRupiah(nilai)],
             ['Tanggal bayar', tanggalBeda, tanggalPanjang(d.tanggal), tanggal ? tanggalPanjang(tanggal) : '—'],
+            ['Metode', metodeBeda, labelMetodeBayar(d.metode), labelMetodeBayar(metode ?? d.metode)],
           ] as const).map(([judul, beda, kiri, kanan]) => (
             <div key={judul} style={{ borderTop: '1px solid #F1F5F9' }}>
               <div style={{ padding: '0.45rem 0.75rem 0', fontSize: '0.68rem', fontWeight: 700, color: '#94A3B8' }}>{judul}</div>
@@ -302,7 +316,7 @@ export const ModalEditPembayaran = ({ pembayaranId, siswa, onTutup }: {
 
   const isiTercatat = (d: DataEditPembayaran) => (
     <div style={{ border: '1.5px solid #E2E8F0', borderRadius: 10, padding: '0.75rem 1rem', marginBottom: '1rem', fontSize: '0.85rem', color: '#374151', lineHeight: 1.6 }}>
-      <strong style={{ color: '#1A2C4E' }}>{formatRupiah(d.jumlah)}</strong>, dibayar {tanggalPanjang(d.tanggal)}
+      <strong style={{ color: '#1A2C4E' }}>{formatRupiah(d.jumlah)}</strong>, dibayar {tanggalPanjang(d.tanggal)} · {labelMetodeBayar(d.metode)}
       <div style={{ fontSize: '0.8rem', color: '#64748B' }}>{daftarIsi(d.sebelum)}</div>
     </div>
   )

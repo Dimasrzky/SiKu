@@ -5,6 +5,7 @@ import {
   dicatatBendahara, labelIsiLog, MAKS_ALASAN, MIN_ALASAN,
   type DataEditPembayaran, type HapusPembayaran, type UbahPembayaran, type UnitEdit,
 } from './editPembayaran'
+import { metodeSah } from './metodeBayar'
 import { bacaSiswaIds } from './pengingat/permintaan'
 import {
   bacaAlokasi, bacaPilihan, bagiKeTagihan, pilihanPersis, pilihanSekarang, rincianKomponen, tanggalWIB, unitBayar,
@@ -63,6 +64,7 @@ const MASA_TRANSAKSI_MS = 25 * 3_600_000
 interface BayarRaw {
   id: string; siswa_id: string; tagihan_id: string; jumlah: number; alokasi: unknown
   tanggal_bayar: string; catatan: string | null; status: string; sumber: string | null; gateway_trx_id: string | null
+  metode: string | null
 }
 interface TagihanRaw {
   id: string; bulan: number; tahun: number; total_nominal: number
@@ -70,12 +72,12 @@ interface TagihanRaw {
 }
 
 const versiDari = (p: BayarRaw): string => crypto.createHash('sha256')
-  .update(JSON.stringify([p.id, p.tagihan_id, p.jumlah, p.tanggal_bayar, p.catatan, p.alokasi]))
+  .update(JSON.stringify([p.id, p.tagihan_id, p.jumlah, p.tanggal_bayar, p.catatan, p.alokasi, p.metode]))
   .digest('hex')
 
 async function muatBayar(db: SupabaseClient, sekolahId: string, id: string): Promise<BayarRaw> {
   const { data, error } = await db.from('pembayaran')
-    .select('id, siswa_id, tagihan_id, jumlah, alokasi, tanggal_bayar, catatan, status, sumber, gateway_trx_id')
+    .select('id, siswa_id, tagihan_id, jumlah, alokasi, tanggal_bayar, catatan, status, sumber, gateway_trx_id, metode')
     .eq('id', id).eq('sekolah_id', sekolahId).maybeSingle()
   if (error) throw new GalatEdit('Data pembayaran gagal dimuat.', 500, error)
   const p = data as BayarRaw | null
@@ -141,6 +143,7 @@ async function baca(db: SupabaseClient, sekolahId: string, id: string): Promise<
     versi:   versiDari(p),
     jumlah:  p.jumlah,
     tanggal: tanggalWIB(new Date(p.tanggal_bayar)),
+    metode:  p.metode,
     units:   units.map((x): UnitEdit => ({ ...x, warna: x.tagihan_item_id ? warna.get(x.tagihan_item_id) ?? null : null })),
     awal,
     sebelum: alokasi
@@ -173,8 +176,9 @@ function bacaUbah(body: unknown): UbahPembayaran | null {
   // 31 Februari dibaca JavaScript sebagai 3 Maret
   const tanggal = new Date(`${r.tanggal}T00:00:00Z`)
   if (Number.isNaN(tanggal.getTime()) || tanggal.toISOString().slice(0, 10) !== r.tanggal) return null
+  if (!metodeSah(r.metode)) return null
   return {
-    ...dasar, pilihan, batas: r.batas as number, jumlah: r.jumlah as number, tanggal: r.tanggal,
+    ...dasar, pilihan, batas: r.batas as number, jumlah: r.jumlah as number, tanggal: r.tanggal, metode: r.metode,
   }
 }
 
@@ -182,23 +186,32 @@ const alasanSah = (alasan: string): boolean => alasan.length >= MIN_ALASAN && al
 
 async function panggilDb(
   db: SupabaseClient, sekolahId: string, userId: string, p: BayarRaw,
-  isi: { bagian: BagianTagihan[] | null; tanggal: string | null; alasan: string },
+  isi: { bagian: BagianTagihan[] | null; tanggal: string | null; alasan: string; metode?: string },
 ): Promise<{ jumlahBaris: number; tagihanDihapus: boolean }> {
   const { data, error } = await db.rpc('ubah_pembayaran_manual', {
     p_sekolah_id:    sekolahId,
     p_pengubah_id:   userId,
     p_pembayaran_id: p.id,
-    p_sebelum: { tagihan_id: p.tagihan_id, jumlah: p.jumlah, tanggal_bayar: p.tanggal_bayar, catatan: p.catatan, alokasi: p.alokasi ?? null },
+    p_sebelum: {
+      tagihan_id: p.tagihan_id, jumlah: p.jumlah, tanggal_bayar: p.tanggal_bayar, catatan: p.catatan, alokasi: p.alokasi ?? null,
+      metode: p.metode,
+    },
     p_bagian:  isi.bagian,
     p_tanggal: isi.tanggal,
     p_catatan: p.catatan,
     p_alasan:  isi.alasan,
+    // Hanya dikirim kalau metodenya diganti: fungsi database sebelum 7 Des 2026 tidak
+    // mengenal parameter ini, jadi perubahan lain tetap jalan sebelum SQL-nya dijalankan
+    ...(isi.metode ? { p_metode: isi.metode } : {}),
   })
   if (error) {
     const dikenal = PESAN_DB[(error.message ?? '').trim()]
     if (dikenal) throw new GalatEdit(...dikenal)
     // PGRST202: SQL fitur ini belum dijalankan. 55P03 / 40P01: menunggu kunci terlalu lama.
+    if (error.code === 'PGRST202' && isi.metode) throw new GalatEdit('Mengubah metode pembayaran belum disiapkan di database.', 503, error)
     if (error.code === 'PGRST202') throw new GalatEdit('Fitur edit pembayaran belum disiapkan di database.', 503, error)
+    // 23514: constraint metode di tabel pembayaran belum menerima nilai ini
+    if (error.code === '23514' && isi.metode) throw new GalatEdit('Metode ini belum diterima database. Jalankan dulu SQL metode pembayaran.', 503, error)
     if (error.code === '55P03' || error.code === '40P01') throw new GalatEdit('Sistem sedang mencatat pembayaran lain. Coba lagi sebentar.', 503, error)
     throw new GalatEdit('Perubahan gagal disimpan. Tidak ada yang berubah.', 500, error)
   }
@@ -216,11 +229,12 @@ async function ubah(db: SupabaseClient, sekolahId: string, userId: string, id: s
   // sama dengan Catat Pembayaran.
   const tanggalTetap = tanggalWIB(new Date(p.tanggal_bayar)) === isian.tanggal
   if (!tanggalTetap && isian.tanggal > hariIni) throw new GalatEdit(...PESAN_DB.TANGGAL)
+  const metodeBaru = isian.metode !== p.metode ? isian.metode : undefined
 
   let bagian: BagianTagihan[] | null = null
   if (isian.pilihan === null) {
     if (isian.jumlah !== p.jumlah) throw new GalatEdit('Isian tidak valid.', 400)
-    if (tanggalTetap) throw new GalatEdit('Belum ada yang diubah.', 400)
+    if (tanggalTetap && !metodeBaru) throw new GalatEdit('Belum ada yang diubah.', 400)
   } else {
     const { units } = await muatUnits(db, sekolahId, p)
     const dipilih   = pilihanPersis(units, isian.pilihan)
@@ -230,7 +244,7 @@ async function ubah(db: SupabaseClient, sekolahId: string, userId: string, id: s
   }
 
   return panggilDb(db, sekolahId, userId, p, {
-    bagian, alasan: isian.alasan,
+    bagian, alasan: isian.alasan, metode: metodeBaru,
     tanggal: tanggalTetap ? p.tanggal_bayar : new Date(isian.tanggal).toISOString(),
   })
 }

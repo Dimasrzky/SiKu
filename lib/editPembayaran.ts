@@ -1,8 +1,10 @@
 import { BULAN_PANJANG } from './formatLaporan'
+import type { MetodeBayar } from './metodeBayar'
 import { bacaAlokasi, type PilihanBayar, type UnitBayar } from './rincianKomponen'
 
 // Edit dan hapus pembayaran yang dicatat bendahara (keputusan user 2 Des 2026): komponen,
-// bulan tagihan, jumlah, dan tanggal bayar. Keterangannya tetap. Siswanya tidak bisa diganti — salah
+// bulan tagihan, jumlah, dan tanggal bayar; sejak 7 Des 2026 juga metodenya, untuk
+// membetulkan pembayaran QRIS/transfer di sekolah yang dulu tercatat tunai. Keterangannya tetap. Siswanya tidak bisa diganti — salah
 // siswa berarti hapus lalu catat ulang. Semua lewat /api/pembayaran/[id] dan satu fungsi
 // database (ubah_pembayaran_manual): browser tetap tidak punya izin mengubah atau
 // menghapus pembayaran. Setiap perubahan wajib beralasan dan tercatat di pembayaran_log.
@@ -28,6 +30,8 @@ export interface DataEditPembayaran {
   jumlah:   number
   /** Tanggal kalender WIB, 'YYYY-MM-DD' */
   tanggal:  string
+  /** Metode yang tercatat sekarang (lib/metodeBayar); bisa nilai lama di luar daftar */
+  metode:   string | null
   /** Semua yang bisa dibayar siswa ini seandainya pembayaran ini belum ada, bulan terlama dulu */
   units:    UnitEdit[]
   /** Yang tercatat di pembayaran ini sekarang */
@@ -46,6 +50,8 @@ export interface UbahPembayaran {
   batas:   number
   jumlah:  number
   tanggal: string
+  /** Ditulis ke semua baris hasilnya (keputusan user 7 Des 2026) */
+  metode:  MetodeBayar
   alasan:  string
 }
 
@@ -63,6 +69,8 @@ export interface IsiLog {
   jumlah:        number
   tanggal_bayar: string
   alokasi:       unknown
+  /** Salinan seluruh baris pembayaran, jadi metode ikut tercatat */
+  metode?:       string | null
 }
 
 export interface LogPembayaran {

@@ -6,9 +6,10 @@ import Image from 'next/image'
 import { useParams } from 'next/navigation'
 import { ArrowDown, ArrowUp, Database, GraduationCap } from 'lucide-react'
 import {
-  hitungRingkasan, hitungPemasukan, nilaiSiswa, URUTAN_STATUS_SISWA,
+  hitungRingkasan, nilaiSiswa, URUTAN_STATUS_SISWA,
   type StatusSiswa, type PenilaianSiswa,
 } from '@/lib/metrikLaporan'
+import { labelPosisi, pemasukanPeriode, susunPosisi } from '@/lib/posisiLaporan'
 import { formatRupiah as fmt, formatPersen } from '@/lib/formatLaporan'
 import { tautanPengingatTunggakan, tunggakanSiswa } from '@/lib/pengingatTunggakan'
 import { useDataLaporan, type TagihanLaporan } from '@/lib/useDataLaporan'
@@ -59,9 +60,10 @@ export default function LaporanKelasPage() {
 function LaporanKelasContent() {
   const { kelasId } = useParams<{ kelasId: string }>()
 
-  const { loading, rows, diMuka, kelas, activeTA, archivedTAs, sekarang, namaSekolah } = useDataLaporan()
+  const { loading, rows, diMuka, pembayaran, kelas, activeTA, archivedTAs, sekarang, namaSekolah } = useDataLaporan()
   const filter = useFilterLaporan(activeTA, archivedTAs, sekarang)
-  const { selectedFilter, dalamPeriode, qsFilter } = filter
+  const { selectedFilter, dalamPeriode, posisi, qsFilter } = filter
+  const pada = posisi.waktu.pada
 
   const infoKelas = kelas.get(kelasId)
   const namaKelas = infoKelas?.nama ?? '—'
@@ -71,13 +73,21 @@ function LaporanKelasContent() {
   const [urut,     setUrut]     = useState<{ kolom: KolomUrut; naik: boolean }>({ kolom: 'status', naik: true })
   const [terkirim, setTerkirim] = useState<Set<string>>(new Set())
 
-  const periodRows = useMemo(() => rows.filter(t => t.kelas_id === kelasId && dalamPeriode(t)), [rows, kelasId, dalamPeriode])
-  const ringkasan  = useMemo(() => hitungRingkasan(periodRows, sekarang), [periodRows, sekarang])
-  const periodDiMuka = useMemo(() => diMuka.filter(t => t.kelas_id === kelasId && dalamPeriode(t)), [diMuka, kelasId, dalamPeriode])
+  // Posisi per akhir periode terpilih (lib/posisiLaporan): tagihan kelas ini sejak awal
+  // tahun ajaran sampai bulan terakhir periode, dengan pembayaran sampai saat itu
+  const milikKelas = useMemo(() => rows.filter(t => t.kelas_id === kelasId), [rows, kelasId])
+  const periodRows = useMemo(() => susunPosisi(milikKelas, pembayaran, posisi), [milikKelas, pembayaran, posisi])
+  const ringkasan  = useMemo(() => hitungRingkasan(periodRows, pada), [periodRows, pada])
+  const diMukaKelas  = useMemo(() => diMuka.filter(t => t.kelas_id === kelasId), [diMuka, kelasId])
+  const periodDiMuka = useMemo(() => diMukaKelas.filter(dalamPeriode), [diMukaKelas, dalamPeriode])
   const ringkasMuka = useMemo(() => ringkasDiMuka(periodDiMuka), [periodDiMuka])
-  const pemasukan  = useMemo(() => hitungPemasukan([...periodRows, ...periodDiMuka]), [periodRows, periodDiMuka])
+  // Uang yang masuk pada periode ini menurut tanggal bayar, untuk tagihan kelas ini
+  const pemasukan  = useMemo(
+    () => pemasukanPeriode(pembayaran, new Map([...milikKelas, ...diMukaKelas].map(t => [t.id, t])), posisi.rentang, posisi.waktu),
+    [pembayaran, milikKelas, diMukaKelas, posisi],
+  )
 
-  // Penilaian per siswa memakai tagihan dalam filter — status yang sama dengan kartu di atas
+  // Penilaian per siswa memakai tagihan posisi — status yang sama dengan kartu di atas
   const perSiswa = useMemo<BarisSiswa[]>(() => {
     const grup = new Map<string, TagihanLaporan[]>()
     for (const t of periodRows) {
@@ -95,10 +105,10 @@ function LaporanKelasContent() {
         namaWali: s?.nama_wali ?? '',
         isAlumni: daftar[0].is_alumni,
         tagihan:  daftar,
-        ...nilaiSiswa(daftar, sekarang),
+        ...nilaiSiswa(daftar, pada),
       }
     })
-  }, [periodRows, sekarang])
+  }, [periodRows, pada])
 
   // Pengingat memuat SEMUA tunggakan siswa, dari tahun ajaran mana pun — orang tua
   // perlu tahu total kewajibannya, bukan hanya bagian yang masuk filter laporan
@@ -213,7 +223,7 @@ function LaporanKelasContent() {
         kanan={<FilterLaporan filter={filter} activeTAId={activeTA?.id ?? null} />}
       />
 
-      {periodRows.length === 0 ? (
+      {periodRows.length === 0 && pemasukan.total === 0 ? (
         <div style={{ ...sBingkai, alignItems: 'center', justifyContent: 'center', minHeight: 300, textAlign: 'center' }}>
           <Database size={48} strokeWidth={1.2} color="#CBD5E1" />
           <div style={{ fontWeight: 700, color: '#0F172A' }}>Belum ada tagihan kelas ini pada periode terpilih</div>
@@ -221,7 +231,7 @@ function LaporanKelasContent() {
         </div>
       ) : (
         <div style={sBingkai}>
-          <KartuRingkasan ringkasan={ringkasan} pemasukan={pemasukan} diMuka={ringkasMuka.total} />
+          <KartuRingkasan ringkasan={ringkasan} pemasukan={pemasukan} posisiPer={labelPosisi(posisi.waktu)} />
           <KartuDiMuka data={ringkasMuka} />
 
           {/* Distribusi status siswa — sekaligus penyaring heatmap dan daftar */}
@@ -262,7 +272,7 @@ function LaporanKelasContent() {
             <div style={sSubjudulPanel}>
               {saring === 'semua' ? `${perSiswa.length} siswa` : `${siswaTampil.length} siswa ${STATUS_SISWA_UI[saring].label.toLowerCase()}`} · {selectedFilter.label} {selectedFilter.sublabel}
             </div>
-            <HeatmapSiswa baris={barisHeatmap} bulan={bulanHeatmap} sekarang={sekarang} />
+            <HeatmapSiswa baris={barisHeatmap} bulan={bulanHeatmap} sekarang={pada} />
           </div>
 
           {/* Daftar siswa — juga versi tabel dari heatmap */}

@@ -6,7 +6,8 @@ import Image from 'next/image'
 import { useParams } from 'next/navigation'
 import { Database, GraduationCap, Trash2 } from 'lucide-react'
 import { supabase } from '@/lib/supabase'
-import { hitungRingkasan, hitungPemasukan, nilaiSiswa, trenTagihanRealisasi, kategoriBulan, belumTiba } from '@/lib/metrikLaporan'
+import { hitungRingkasan, nilaiSiswa, trenTagihanRealisasi, kategoriBulan, belumTiba } from '@/lib/metrikLaporan'
+import { labelPosisi, pemasukanPeriode, susunPosisi } from '@/lib/posisiLaporan'
 import { batasJatuhTempo } from '@/lib/statusTagihan'
 import {
   BULAN_PENDEK, BULAN_PANJANG, formatRupiah as fmt, formatRingkas, formatPersen, labelMetode, formatWaktuWIB,
@@ -84,9 +85,10 @@ export default function LaporanSiswaPage() {
 function LaporanSiswaContent() {
   const { siswaId } = useParams<{ siswaId: string }>()
 
-  const { sekolahId, loading, rows, diMuka, kelas, activeTA, archivedTAs, sekarang, namaSekolah } = useDataLaporan({ siswaId })
+  const { sekolahId, loading, rows, diMuka, pembayaran, kelas, activeTA, archivedTAs, sekarang, namaSekolah } = useDataLaporan({ siswaId })
   const filter = useFilterLaporan(activeTA, archivedTAs, sekarang)
-  const { taTerpilih, taArsipTerpilih, selectedFilter, dalamPeriode, qsFilter } = filter
+  const { taTerpilih, taArsipTerpilih, selectedFilter, dalamPeriode, posisi, qsFilter } = filter
+  const pada = posisi.waktu.pada
 
   const [siswa,           setSiswa]           = useState<SiswaDetail | null>(null)
   const [transaksi,       setTransaksi]       = useState<TransaksiDetail[]>([])
@@ -136,13 +138,18 @@ function LaporanSiswaContent() {
     return () => { batal = true }
   }, [sekolahId, siswaId])
 
-  // ── Metrik: periode terpilih untuk kartu dan status, semua tagihan untuk pengingat
-  const periodRows = useMemo(() => rows.filter(dalamPeriode), [rows, dalamPeriode])
-  const ringkasan  = useMemo(() => hitungRingkasan(periodRows, sekarang), [periodRows, sekarang])
+  // ── Metrik: posisi per akhir periode terpilih untuk kartu dan status (lib/posisiLaporan),
+  //    semua tagihan untuk pengingat
+  const periodRows = useMemo(() => susunPosisi(rows, pembayaran, posisi), [rows, pembayaran, posisi])
+  const ringkasan  = useMemo(() => hitungRingkasan(periodRows, pada), [periodRows, pada])
   const periodDiMuka = useMemo(() => diMuka.filter(t => dalamPeriode(t)), [diMuka, dalamPeriode])
   const ringkasMuka = useMemo(() => ringkasDiMuka(periodDiMuka), [periodDiMuka])
-  const pemasukan  = useMemo(() => hitungPemasukan([...periodRows, ...periodDiMuka]), [periodRows, periodDiMuka])
-  const penilaian  = useMemo(() => nilaiSiswa(periodRows, sekarang), [periodRows, sekarang])
+  // Uang yang masuk pada periode ini menurut tanggal bayar
+  const pemasukan  = useMemo(
+    () => pemasukanPeriode(pembayaran, new Map([...rows, ...diMuka].map(t => [t.id, t])), posisi.rentang, posisi.waktu),
+    [pembayaran, rows, diMuka, posisi],
+  )
+  const penilaian  = useMemo(() => nilaiSiswa(periodRows, pada), [periodRows, pada])
   const semuaTunggakan = useMemo(() => tunggakanSiswa(rows, sekarang), [rows, sekarang])
   const totalSemuaTunggakan = semuaTunggakan.reduce((s, t) => s + Math.max(0, t.total_nominal - t.terbayar), 0)
 
@@ -323,7 +330,7 @@ function LaporanSiswaContent() {
             </div>
           </div>
 
-          <KartuRingkasan ringkasan={ringkasan} pemasukan={pemasukan} diMuka={ringkasMuka.total} />
+          <KartuRingkasan ringkasan={ringkasan} pemasukan={pemasukan} posisiPer={labelPosisi(posisi.waktu)} />
           <KartuDiMuka data={ringkasMuka} satuSiswa />
 
           {/* Timeline 12 bulan */}

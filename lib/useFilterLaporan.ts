@@ -1,6 +1,7 @@
 import { useMemo } from 'react'
 import { useRouter, usePathname, useSearchParams } from 'next/navigation'
 import { BULAN_PANJANG } from './formatLaporan'
+import { posisiPeriode } from './posisiLaporan'
 import type { TahunAjaranLaporan } from './useDataLaporan'
 
 // Filter tahun ajaran + periode laporan, disimpan di URL (?ta=&periode=) supaya
@@ -83,6 +84,13 @@ export function useFilterLaporan(activeTA: TahunAjaranLaporan | null, archivedTA
     return (t: { bulan: number; tahun: number }) => bulanSet.has(periodKey(t.bulan, t.tahun))
   }, [selectedFilter])
 
+  /** Rentang tanggal bayar dan waktu posisi periode terpilih (lib/posisiLaporan) */
+  const awalTA = taTerpilih?.tanggal_mulai ?? null
+  const posisi = useMemo(
+    () => posisiPeriode(selectedFilter.months, awalTA, sekarang),
+    [selectedFilter, awalTA, sekarang],
+  )
+
   const gantiFilter = (ubah: Record<string, string | null>) => {
     const params = new URLSearchParams(searchParams.toString())
     for (const [kunci, nilai] of Object.entries(ubah)) {
@@ -104,7 +112,7 @@ export function useFilterLaporan(activeTA: TahunAjaranLaporan | null, archivedTA
     return qs ? `?${qs}` : ''
   }, [searchParams])
 
-  return { daftarTA, taTerpilih, taArsipTerpilih, opsiPeriodeTA, selectedFilter, dalamPeriode, gantiFilter, qsFilter }
+  return { daftarTA, taTerpilih, taArsipTerpilih, opsiPeriodeTA, selectedFilter, dalamPeriode, posisi, gantiFilter, qsFilter }
 }
 
 export type FilterLaporanState = ReturnType<typeof useFilterLaporan>

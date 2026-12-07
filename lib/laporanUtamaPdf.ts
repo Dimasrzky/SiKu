@@ -98,7 +98,7 @@ function tulisSatuKolom(m: MetrikUtama, gabungan: MetrikUtama, judulBagian: Judu
   const { ringkasan, pemasukan } = m
   tabel([['Ringkasan', 'Nilai']], [
     ['Total Pemasukan', fmt(pemasukan.total)],
-    ['Termasuk Dibayar di Muka', m.diMuka.total > 0 ? `${fmt(m.diMuka.total)} (${m.diMuka.siswa} siswa)` : '-'],
+    ['Termasuk Dibayar di Muka', pemasukan.diMuka > 0 ? fmt(pemasukan.diMuka) : '-'],
     ['Dari Transaksi', `${pemasukan.transaksi} transaksi`],
     ['Tingkat Pelunasan (tagihan jatuh tempo)', ringkasan.tingkatPelunasan === null
       ? 'Belum ada tagihan jatuh tempo'
@@ -191,7 +191,7 @@ function tulisPerKomponen(o: OpsiLaporanUtama, judulBagian: JudulBagian, tabel: 
 
   tabel([['Ringkasan', ...kolom.map(k => k.label)]], [
     baris('Total Pemasukan', m => fmt(m.pemasukan.total)),
-    baris('Termasuk Dibayar di Muka', m => m.diMuka.total > 0 ? fmt(m.diMuka.total) : '-'),
+    baris('Termasuk Dibayar di Muka', m => m.pemasukan.diMuka > 0 ? fmt(m.pemasukan.diMuka) : '-'),
     baris('Dari Transaksi', m => `${m.pemasukan.transaksi} transaksi`),
     baris('Tingkat Pelunasan (tagihan jatuh tempo)', m => formatPersen(m.ringkasan.tingkatPelunasan)),
     baris('Terbayar (tagihan jatuh tempo)', m => fmt(m.ringkasan.terbayarJatuhTempo)),

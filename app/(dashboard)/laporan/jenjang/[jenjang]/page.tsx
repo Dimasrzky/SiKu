@@ -4,7 +4,8 @@ import { Suspense, useMemo, useState } from 'react'
 import Link from 'next/link'
 import { useParams, useRouter } from 'next/navigation'
 import { ArrowDown, ArrowUp, ChevronRight, Database } from 'lucide-react'
-import { hitungRingkasan, hitungPemasukan, trenTagihanRealisasi, type RingkasanMetrik } from '@/lib/metrikLaporan'
+import { hitungRingkasan, trenTagihanRealisasi, type RingkasanMetrik } from '@/lib/metrikLaporan'
+import { labelPosisi, pemasukanPeriode, susunPosisi } from '@/lib/posisiLaporan'
 import { formatRupiah as fmt, formatRingkas, formatPersen } from '@/lib/formatLaporan'
 import { useDataLaporan, type TagihanLaporan } from '@/lib/useDataLaporan'
 import { useFilterLaporan } from '@/lib/useFilterLaporan'
@@ -60,23 +61,30 @@ function LaporanJenjangContent() {
   const params  = useParams<{ jenjang: string }>()
   const jenjang = decodeURIComponent(params.jenjang)
 
-  const { loading, rows, diMuka, kelas, activeTA, archivedTAs, sekarang } = useDataLaporan()
+  const { loading, rows, diMuka, pembayaran, kelas, activeTA, archivedTAs, sekarang } = useDataLaporan()
   const filter = useFilterLaporan(activeTA, archivedTAs, sekarang)
-  const { taTerpilih, taArsipTerpilih, selectedFilter, dalamPeriode, qsFilter } = filter
+  const { taTerpilih, taArsipTerpilih, selectedFilter, dalamPeriode, posisi, qsFilter } = filter
+  const pada = posisi.waktu.pada
 
   const [urut, setUrut] = useState<{ kolom: KolomUrut; naik: boolean }>({ kolom: 'tunggakan', naik: false })
 
-  // Semua tagihan jenjang ini (untuk tren), lalu yang masuk periode terpilih (untuk kartu dan ranking)
+  // Semua tagihan jenjang ini (untuk tren), lalu posisinya per akhir periode terpilih
+  // (untuk kartu dan ranking — lib/posisiLaporan)
   const milikJenjang = useMemo(
     () => rows.filter(t => t.kelas_id !== null && kelas.get(t.kelas_id)?.jenjang === jenjang),
     [rows, kelas, jenjang],
   )
-  const periodRows = useMemo(() => milikJenjang.filter(dalamPeriode), [milikJenjang, dalamPeriode])
+  const periodRows = useMemo(() => susunPosisi(milikJenjang, pembayaran, posisi), [milikJenjang, pembayaran, posisi])
 
-  const ringkasan = useMemo(() => hitungRingkasan(periodRows, sekarang), [periodRows, sekarang])
-  const periodDiMuka = useMemo(() => diMuka.filter(t => t.kelas_id !== null && kelas.get(t.kelas_id)?.jenjang === jenjang && dalamPeriode(t)), [diMuka, kelas, jenjang, dalamPeriode])
+  const ringkasan = useMemo(() => hitungRingkasan(periodRows, pada), [periodRows, pada])
+  const diMukaJenjang = useMemo(() => diMuka.filter(t => t.kelas_id !== null && kelas.get(t.kelas_id)?.jenjang === jenjang), [diMuka, kelas, jenjang])
+  const periodDiMuka = useMemo(() => diMukaJenjang.filter(dalamPeriode), [diMukaJenjang, dalamPeriode])
   const ringkasMuka = useMemo(() => ringkasDiMuka(periodDiMuka), [periodDiMuka])
-  const pemasukan  = useMemo(() => hitungPemasukan([...periodRows, ...periodDiMuka]), [periodRows, periodDiMuka])
+  // Uang yang masuk pada periode ini menurut tanggal bayar, untuk tagihan jenjang ini
+  const pemasukan  = useMemo(
+    () => pemasukanPeriode(pembayaran, new Map([...milikJenjang, ...diMukaJenjang].map(t => [t.id, t])), posisi.rentang, posisi.waktu),
+    [pembayaran, milikJenjang, diMukaJenjang, posisi],
+  )
 
   const akhirTA = taTerpilih?.tanggal_selesai ?? null
   const tren = useMemo(
@@ -96,9 +104,9 @@ function LaporanJenjangContent() {
       kelasId,
       nama:      kelas.get(kelasId)?.nama ?? '—',
       siswa:     new Set(daftar.map(t => t.siswa_id)).size,
-      ringkasan: hitungRingkasan(daftar, sekarang),
+      ringkasan: hitungRingkasan(daftar, pada),
     }))
-  }, [periodRows, kelas, sekarang])
+  }, [periodRows, kelas, pada])
 
   const perKelasUrut = useMemo(() => {
     const arah = urut.naik ? 1 : -1
@@ -141,7 +149,7 @@ function LaporanJenjangContent() {
         kanan={<FilterLaporan filter={filter} activeTAId={activeTA?.id ?? null} />}
       />
 
-      {periodRows.length === 0 ? (
+      {periodRows.length === 0 && pemasukan.total === 0 ? (
         <div style={{ ...sBingkai, alignItems: 'center', justifyContent: 'center', minHeight: 300, textAlign: 'center' }}>
           <Database size={48} strokeWidth={1.2} color="#CBD5E1" />
           <div style={{ fontWeight: 700, color: '#0F172A' }}>Belum ada tagihan {judul.toLowerCase()} pada periode ini</div>
@@ -149,7 +157,7 @@ function LaporanJenjangContent() {
         </div>
       ) : (
         <div style={sBingkai}>
-          <KartuRingkasan ringkasan={ringkasan} pemasukan={pemasukan} diMuka={ringkasMuka.total} />
+          <KartuRingkasan ringkasan={ringkasan} pemasukan={pemasukan} posisiPer={labelPosisi(posisi.waktu)} />
           <KartuDiMuka data={ringkasMuka} />
 
           {/* Ranking kelas — perbandingan, bukan hanya tren (prinsip 2) */}

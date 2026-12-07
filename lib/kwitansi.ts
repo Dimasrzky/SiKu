@@ -4,6 +4,8 @@
 // `kwitansi` (lib/kwitansiDb) beserta salinan isinya saat terbit, supaya cetak ulang
 // selalu sama dengan kertas yang dipegang orang tua.
 
+import { labelMetodeBayar } from './metodeBayar'
+
 export interface BarisKwitansi {
   /** "SPP Desember 2026" (labelUnit) */
   label:  string
@@ -71,9 +73,7 @@ export function bacaIsiKwitansi(raw: unknown): DataKwitansi | null {
 export const waktuKwitansi = (iso: string) =>
   new Date(iso).toLocaleString('id-ID', { day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Jakarta' })
 
-const METODE: Record<string, string> = { tunai: 'Tunai', transfer: 'Transfer', qris: 'QRIS' }
-
-export const labelMetode = (m: string) => METODE[m] ?? (m.charAt(0).toUpperCase() + m.slice(1))
+export const labelMetode = (m: string) => labelMetodeBayar(m)
 
 /** "2026-12-04" → "4 Desember 2026" */
 export const tanggalKwitansi = (iso: string) =>

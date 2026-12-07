@@ -6,7 +6,7 @@ import { periodeIndex } from './komponenTagihan'
 // 2026): disusun ulang dari data pembayaran terbaru, dengan aturan yang sama seperti saat
 // terbit. Tanpa akses database — pemanggilnya lib/kwitansiDb.
 
-export type BayarKwitansi   = { id: string; tagihan_id: string; jumlah: number; alokasi: unknown; tanggal_bayar: string }
+export type BayarKwitansi   = { id: string; tagihan_id: string; jumlah: number; alokasi: unknown; tanggal_bayar: string; metode?: string | null }
 export type TagihanKwitansi = { id: string; bulan: number; tahun: number; total_nominal: number; tagihan_item: ItemRincian[] | null }
 
 const waktu = (p: BayarKwitansi) => new Date(p.tanggal_bayar).getTime()
@@ -16,8 +16,10 @@ const waktu = (p: BayarKwitansi) => new Date(p.tanggal_bayar).getTime()
  * - sisa = sisa komponen itu sesudah pembayaran ini: pembayaran lain di tagihan itu yang
  *   lebih awal (urutan "Pembayaran ke-": tanggal bayar, lalu id) ikut dihitung, yang
  *   sesudahnya tidak;
- * - identitas siswa, metode, keterangan, dan penanda tangan tetap dari salinan saat terbit;
- * - tanggal bayar ikut perubahan; kalau barisnya berbeda-beda, yang paling akhir.
+ * - identitas siswa, keterangan, dan penanda tangan tetap dari salinan saat terbit;
+ * - tanggal bayar ikut perubahan; kalau barisnya berbeda-beda, yang paling akhir;
+ * - metode ikut perubahan (Edit Pembayaran bisa mengubahnya sejak 7 Des 2026) kalau semua
+ *   barisnya sama; kalau berbeda-beda atau tidak termuat, tetap dari salinan.
  * null kalau tagihan salah satu pembayarannya tidak ikut termuat.
  */
 export function isiKwitansiTerkini(
@@ -55,5 +57,8 @@ export function isiKwitansiTerkini(
     }
   }
   const tanggalBayar = urut.map(p => tanggalWIB(new Date(p.tanggal_bayar))).sort().at(-1) ?? asli.tanggalBayar
-  return { ...asli, rincian, total: baris.reduce((s, p) => s + p.jumlah, 0), tanggalBayar }
+  const metodeBaris  = new Set(baris.map(p => p.metode ?? null))
+  const [metodeSama] = metodeBaris
+  const metode       = metodeBaris.size === 1 && metodeSama ? metodeSama : asli.metode
+  return { ...asli, rincian, total: baris.reduce((s, p) => s + p.jumlah, 0), tanggalBayar, metode }
 }

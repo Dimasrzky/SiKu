@@ -6,6 +6,7 @@ import Link from 'next/link'
 import { ChevronRight, TrendingUp, TriangleAlert, UsersRound } from 'lucide-react'
 import { formatRupiah as fmt, formatPersen, formatRingkasSpasi, formatRupiahRingkas } from '@/lib/formatLaporan'
 import type { KelompokUmur, RingkasanMetrik } from '@/lib/metrikLaporan'
+import type { PemasukanPeriode } from '@/lib/posisiLaporan'
 import type { StatusTagihan } from '@/lib/statusTagihan'
 import { sKartuTab, WARNA_LAPORAN as WARNA } from './gayaLaporan'
 
@@ -67,15 +68,17 @@ const BarisRincian = ({ warna, label, nilai }: { warna: string; label: string; n
  *
  * Tunggakan sebelum tahun ajaran terpilih tampil di baris tersendiri, di luar totalnya,
  * dan hanya kalau ada (keputusan user 29 Nov 2026) — sama dengan kartu di Dashboard.
+ *
+ * Pemasukan menurut tanggal bayar; tunggakan dan pelunasan = posisi per akhir periode
+ * (lib/posisiLaporan, keputusan user 7 Des 2026).
  */
-export const KartuRingkasanUtama = ({ ringkasan, pemasukan, diMuka, tahunSebelumnya }: {
+export const KartuRingkasanUtama = ({ ringkasan, pemasukan, tahunSebelumnya, posisiPer }: {
   ringkasan: RingkasanMetrik
-  /** Termasuk `diMuka` */
-  pemasukan: { total: number; transaksi: number }
-  /** Bagian pemasukan untuk bulan yang belum tiba (lib/bayarDiMuka) */
-  diMuka: number
+  pemasukan: PemasukanPeriode
   /** tunggakanTahunSebelumnya (lib/metrikLaporan) */
   tahunSebelumnya: number
+  /** "31 Oktober 2026" untuk periode yang sudah berakhir; null = posisi hari ini */
+  posisiPer: string | null
 }) => {
   const pelunasan = ringkasan.tingkatPelunasan
   return (
@@ -88,7 +91,7 @@ export const KartuRingkasanUtama = ({ ringkasan, pemasukan, diMuka, tahunSebelum
         <div style={sIsiMetrik}>
           <div style={{ ...sNilaiMetrik, ...sGarisBawah }}>{fmt(pemasukan.total)}</div>
           <div style={{ ...sKetMetrik, marginTop: '0.85rem' }}>Dari {pemasukan.transaksi} transaksi</div>
-          {diMuka > 0 && <div style={sKetMetrik}>Termasuk {fmt(diMuka)} dibayar di muka</div>}
+          {pemasukan.diMuka > 0 && <div style={sKetMetrik}>Termasuk {fmt(pemasukan.diMuka)} dibayar di muka</div>}
         </div>
       </div>
 
@@ -116,7 +119,8 @@ export const KartuRingkasanUtama = ({ ringkasan, pemasukan, diMuka, tahunSebelum
         </div>
         <div style={sIsiMetrik}>
           <div style={{ ...sNilaiMetrik, ...sGarisBawah }}>{fmt(ringkasan.tunggakanBerjalan)}</div>
-          <div style={{ marginTop: '0.85rem' }}>
+          {posisiPer && <div style={{ ...sKetMetrik, marginTop: '0.5rem' }}>Posisi per {posisiPer}</div>}
+          <div style={{ marginTop: posisiPer ? '0.35rem' : '0.85rem' }}>
             <BarisRincian warna={WARNA.hijau} label="Belum jatuh tempo" nilai={ringkasan.akanMasuk} />
           </div>
           {tahunSebelumnya > 0 && (
