@@ -33,18 +33,19 @@ export function HeaderLaporan({ judul, subjudul, jejak, kanan, ikon }: {
         </nav>
       )}
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.75rem' }}>
-        {/* Judul yang mengalah saat ruang sempit (subjudulnya boleh turun baris), supaya
-            filter yang melebar (FilterPeriode) tidak menjatuhkan seluruh grup kanan ke
-            baris baru. Baru di bawah ±340 px judul ikut membungkus. */}
+        {/* Judul yang mengalah saat ruang sempit, supaya filter yang melebar (FilterPeriode)
+            tidak menjatuhkan seluruh grup kanan ke baris baru. Subjudul tetap satu baris dan
+            dipotong "…" (teks lengkap di tooltip), supaya tinggi header tidak berubah saat
+            filter dibuka (keputusan user 7 Des 2026). Baru di bawah ±340 px judul ikut membungkus. */}
         <div style={{ display: 'flex', alignItems: 'center', gap: '1rem', flex: '1 1 340px', minWidth: 0 }}>
           <div style={{ width: 60, height: 60, background: '#1A2C4E', borderRadius: 14, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0, boxShadow: '2px 3px 10px rgba(18, 47, 102, 0.54)' }}>
             {ikon ?? <BarChart2 size={30} color="#ffffff" />}
           </div>
-          <div>
+          <div style={{ minWidth: 0 }}>
             <h1 style={{ fontSize: '1.8rem', fontWeight: 700, color: 'var(--navy-dark)', fontFamily: 'var(--font-dm-sans), sans-serif', margin: 0, lineHeight: 1.2 }}>
               {judul}
             </h1>
-            <p style={{ fontSize: '1rem', fontWeight: 600, color: 'var(--text-muted)', margin: '0.2rem 0 0' }}>
+            <p title={subjudul} style={{ fontSize: '1rem', fontWeight: 600, color: 'var(--text-muted)', margin: '0.2rem 0 0', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
               {subjudul}
             </p>
           </div>

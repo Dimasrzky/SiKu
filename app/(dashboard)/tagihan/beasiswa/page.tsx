@@ -934,7 +934,7 @@ export default function BeasiswaPage() {
                         </td>
                         {/* Kolom Kelas */}
                         <td style={{ padding: '0.75rem 1rem' }}>
-                          <span style={{ background: r.kelas_warna ?? '#DBEAFE', color: '#fff', padding: '2px 10px', borderRadius: 6, fontSize: '0.8rem', fontWeight: 700 }}>
+                          <span style={{ background: r.kelas_warna ?? '#DBEAFE', color: '#fff', padding: '2px 10px', borderRadius: 6, fontSize: '0.8rem', fontWeight: 700, display: 'inline-block', whiteSpace: 'nowrap' }}>
                             {r.kelas_nama}
                           </span>
                         </td>
@@ -1107,7 +1107,7 @@ export default function BeasiswaPage() {
                         <BadgeKomponen list={komponenDipotong(r.komponen_ids)} />
                       </td>
                       <td style={{ padding: '0.75rem 1rem' }}>
-                        <span style={{ background: r.kelas_warna ?? '#DBEAFE', color: '#ffffff', padding: '2px 10px', borderRadius: 6, fontSize: '0.8rem', fontWeight: 700 }}>{r.kelas_nama}</span>
+                        <span style={{ background: r.kelas_warna ?? '#DBEAFE', color: '#ffffff', padding: '2px 10px', borderRadius: 6, fontSize: '0.8rem', fontWeight: 700, display: 'inline-block', whiteSpace: 'nowrap' }}>{r.kelas_nama}</span>
                       </td>
                       <td style={{ padding: '0.75rem 1rem' }}>
                         <div style={{ display: 'flex', gap: '0.35rem' }}>
@@ -1636,7 +1636,7 @@ function SiswaTable({ rows, onDateChange, onRemove, tanpaTanggal = false }: {
             <tr key={r.siswa_id} style={{ borderTop: i > 0 ? '1px solid #F1F5F9' : undefined }}>
               <td style={{ padding: '0.55rem 1rem', fontWeight: 500, color: '#1A2C4E' }}>{r.nama}</td>
               <td style={{ padding: '0.55rem 0.75rem' }}>
-                <span style={{ background: r.kelas_warna ?? '#DBEAFE', color: '#ffffff', padding: '2px 8px', borderRadius: 6, fontSize: '0.78rem', fontWeight: 700 }}>{r.kelas_nama}</span>
+                <span style={{ background: r.kelas_warna ?? '#DBEAFE', color: '#ffffff', padding: '2px 8px', borderRadius: 6, fontSize: '0.78rem', fontWeight: 700, display: 'inline-block', whiteSpace: 'nowrap' }}>{r.kelas_nama}</span>
               </td>
               {!tanpaTanggal && (
                 <td style={{ padding: '0.55rem 0.75rem' }}>

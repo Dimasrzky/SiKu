@@ -1161,7 +1161,7 @@ function LaporanContent() {
               onClick={() => mulaiUnduhan('utama', 'Laporan Utama', 'pdf')}
               disabled={generatingUtama}
               style={{ display: 'flex', alignItems: 'center', gap: 12, background: generatingUtama ? '#5B6B8C' : '#1A2C4E', color: '#fff', border: 'none', borderRadius: 8, padding: '0.55rem 1.1rem', fontSize: '0.82rem', fontWeight: 700, cursor: generatingUtama ? 'default' : 'pointer', fontFamily: 'inherit', whiteSpace: 'nowrap' }}>
-              <Download size={20} /> {generatingUtama ? 'Memproses...' : 'Generate Laporan Utama'}
+              <Download size={20} /> {generatingUtama ? 'Memproses...' : 'Unduh Laporan Utama'}
             </button>
           </>
         )}

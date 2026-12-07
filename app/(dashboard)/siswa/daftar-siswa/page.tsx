@@ -1253,7 +1253,7 @@ function SiswaTableRow({ s, bsMap, onDelete, onEdit, onView }: {
       <td style={{ padding: '0.75rem 1.25rem', fontFamily: 'monospace', fontSize: '0.82rem', color: '#64748B' }}>{s.nis ?? '—'}</td>
       <td style={{ padding: '0.75rem 1.25rem' }}>
         {s.kelas
-          ? <span style={{ background: s.kelas.warna, color: '#fff', padding: '2px 10px', borderRadius: 6, fontSize: '0.78rem', fontWeight: 700 }}>{s.kelas.nama}</span>
+          ? <span style={{ background: s.kelas.warna, color: '#fff', padding: '2px 10px', borderRadius: 6, fontSize: '0.78rem', fontWeight: 700, display: 'inline-block', whiteSpace: 'nowrap' }}>{s.kelas.nama}</span>
           : '—'}
       </td>
       <td style={{ padding: '0.75rem 1.25rem', fontSize: '0.85rem', color: '#64748B' }}>

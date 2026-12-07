@@ -1599,7 +1599,7 @@ function TagihanAktifContent() {
                               )}
                             </span>
                           ) : (
-                            <span style={{ background: `${avatarColor}20`, color: avatarColor, border: `1.5px solid ${avatarColor}55`, borderRadius: 8, padding: '3px 10px', fontSize: '0.75rem', fontWeight: 700 }}>
+                            <span style={{ background: `${avatarColor}20`, color: avatarColor, border: `1.5px solid ${avatarColor}55`, borderRadius: 8, padding: '3px 10px', fontSize: '0.75rem', fontWeight: 700, display: 'inline-block', whiteSpace: 'nowrap' }}>
                               {t.kelas_nama}
                             </span>
                           )}
