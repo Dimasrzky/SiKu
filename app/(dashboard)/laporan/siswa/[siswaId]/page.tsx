@@ -4,7 +4,9 @@ import { Suspense, useEffect, useMemo, useState } from 'react'
 import Link from 'next/link'
 import Image from 'next/image'
 import { useParams } from 'next/navigation'
-import { Database, GraduationCap, Trash2 } from 'lucide-react'
+import { Database, Trash2 } from 'lucide-react'
+import { LencanaAlumni } from '@/components/LencanaAlumni'
+import { bacaJenisAlumni, formatTanggalPanjang, LABEL_ALUMNI } from '@/lib/keluarSiswa'
 import { supabase } from '@/lib/supabase'
 import { hitungRingkasan, nilaiSiswa, trenTagihanRealisasi, kategoriBulan, belumTiba } from '@/lib/metrikLaporan'
 import { labelPosisi, pemasukanPeriode, susunPosisi } from '@/lib/posisiLaporan'
@@ -47,6 +49,8 @@ interface SiswaDetail {
   status:       'aktif' | 'alumni'
   jenis_alumni: string | null
   tahun_lulus:  string | null
+  /** Tanggal lulus / keluar 'YYYY-MM-DD' — diisi saat siswa dikeluarkan (lib/keluarSiswa) */
+  tanggal_lulus: string | null
   /** Snapshot teks kelas terakhir — diisi untuk alumni */
   kelas:        string | null
   kelas_id:     string | null
@@ -111,7 +115,7 @@ function LaporanSiswaContent() {
       const [{ data: { user } }, siswaRes, bayarRes, catatanRes] = await Promise.all([
         supabase.auth.getUser(),
         supabase.from('siswa')
-          .select('id, nama, nis, nisn, status, jenis_alumni, tahun_lulus, kelas, kelas_id, nama_wali, no_wa')
+          .select('id, nama, nis, nisn, status, jenis_alumni, tahun_lulus, tanggal_lulus, kelas, kelas_id, nama_wali, no_wa')
           .eq('id', siswaId).eq('sekolah_id', sekolahId).maybeSingle(),
         supabase.from('pembayaran')
           .select('id, tagihan_id, jumlah, metode, tanggal_bayar, catatan')
@@ -267,10 +271,16 @@ function LaporanSiswaContent() {
     { label: namaSiswa },
   ]
 
+  // Lulus: "Alumni 2026 (9-A)". Pindah/keluar: "Pindah per 12 Oktober 2026 (kelas terakhir 7-A)".
+  const jenisAlumni = siswa?.status === 'alumni' ? bacaJenisAlumni(siswa.jenis_alumni) : null
   const keteranganSiswa = siswa
-    ? siswa.status === 'alumni'
+    ? jenisAlumni === 'lulus'
       ? `NIS ${siswa.nis ?? '—'} · Alumni${siswa.tahun_lulus ? ` ${siswa.tahun_lulus}` : ''}${siswa.kelas ? ` (${siswa.kelas})` : ''}`
-      : `NIS ${siswa.nis ?? '—'} · Kelas ${siswa.kelas_id ? kelas.get(siswa.kelas_id)?.nama ?? '—' : '—'}`
+      : jenisAlumni
+        ? `NIS ${siswa.nis ?? '—'} · ${LABEL_ALUMNI[jenisAlumni]}`
+          + (siswa.tanggal_lulus ? ` per ${formatTanggalPanjang(siswa.tanggal_lulus)}` : siswa.tahun_lulus ? ` ${siswa.tahun_lulus}` : '')
+          + (siswa.kelas ? ` (kelas terakhir ${siswa.kelas})` : '')
+        : `NIS ${siswa.nis ?? '—'} · Kelas ${siswa.kelas_id ? kelas.get(siswa.kelas_id)?.nama ?? '—' : '—'}`
     : `${selectedFilter.label} · ${selectedFilter.sublabel}`
 
   if (loading || memuatDetail) return <SkeletonLaporanSiswa />
@@ -297,11 +307,7 @@ function LaporanSiswaContent() {
           <div style={{ ...sKartu, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '1rem', flexWrap: 'wrap' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: '0.9rem', flexWrap: 'wrap', minWidth: 0 }}>
               <StatusSiswaBadge status={penilaian.status} />
-              {siswa?.status === 'alumni' && (
-                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, background: '#EDE9FE', color: '#6D28D9', fontSize: '0.74rem', fontWeight: 700, padding: '3px 10px', borderRadius: 20 }}>
-                  <GraduationCap size={13} /> Alumni
-                </span>
-              )}
+              {jenisAlumni && <LencanaAlumni jenis={jenisAlumni} ukuran="sedang" />}
               <span style={{ fontSize: '0.85rem', color: '#374151' }}>{penjelasanStatus}</span>
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>

@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useCallback, useRef, Suspense } from 'react'
 import { useRouter, useSearchParams, type ReadonlyURLSearchParams } from 'next/navigation'
-import { Search, AlertTriangle, Eye, X, ClipboardList, GraduationCap, CheckCircle2 } from 'lucide-react'
+import { Search, AlertTriangle, Eye, X, ClipboardList, CheckCircle2 } from 'lucide-react'
 import Image from 'next/image'
 import { supabase } from '@/lib/supabase'
 import { polaIlike } from '@/lib/polaCari'
@@ -37,6 +37,8 @@ import { ModalKwitansi } from '@/components/pembayaran/ModalKwitansi'
 import { PilihMetode } from '@/components/pembayaran/PilihMetode'
 import { labelMetodeBayar, type MetodeBayar } from '@/lib/metodeBayar'
 import { nomorKwitansi, type DataKwitansi } from '@/lib/kwitansi'
+import { adalahJenisKeluar, bacaJenisAlumni, type JenisAlumni, type JenisKeluar } from '@/lib/keluarSiswa'
+import { LencanaAlumni } from '@/components/LencanaAlumni'
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
@@ -80,6 +82,10 @@ function getInitials(nama: string): string {
   return (nama.slice(0, 2)).toUpperCase()
 }
 
+/** Kelas siswa di Catat Manual; siswa pindah/keluar memakai kelas terakhirnya */
+const kelasCatat = (s: { kelas: { nama: string } | null; keluar?: { kelas: string | null } }): string =>
+  s.kelas?.nama ?? (s.keluar?.kelas ? `Kelas terakhir ${s.keluar.kelas}` : '—')
+
 /** "Agustus–Oktober 2026", atau "Juli 2026–Februari 2027" kalau tahunnya berbeda */
 function labelRentang(awal: BulanTahun | null, akhir: BulanTahun | null): string {
   if (!awal || !akhir) return ''
@@ -103,6 +109,8 @@ interface SiswaTagihanRow {
   kelas_warna:   string
   /** Siswa sudah lulus — kelas_id-nya null, kelas terakhir diambil dari snapshot teks */
   is_alumni:     boolean
+  /** Lulus, pindah, atau keluar (lib/keluarSiswa); hanya berarti kalau is_alumni */
+  jenis_alumni:  JenisAlumni
   total_nominal: number
   /** Sisa tagihan bulan ini sesudah pembayaran; 0 kalau lunas atau Rp 0 */
   sisa_bulan_ini: number
@@ -127,7 +135,7 @@ interface SiswaTagihanRow {
 }
 
 type KelasNestedRaw    = { id: string; nama: string; jenjang: string; warna: string }
-type SiswaNestedRaw    = { id: string; nama: string; nis: string | null; no_wa: string | null; nama_wali: string | null; status: string | null; kelas_terakhir: string | null; kelas: KelasNestedRaw | null }
+type SiswaNestedRaw    = { id: string; nama: string; nis: string | null; no_wa: string | null; nama_wali: string | null; status: string | null; jenis_alumni: string | null; kelas_terakhir: string | null; kelas: KelasNestedRaw | null }
 type TagihanItemRaw    = { id: string; komponen_id: string | null; nama_komponen: string; nominal: number; potongan: number }
 type BayarTagihanRaw   = { id: string; tagihan_id: string; jumlah: number; alokasi: unknown }
 type TagihanRawRow     = { id: string; total_nominal: number; status: string; created_at: string | null; jatuh_tempo: string | null; payment_token: string | null; tagihan_item: TagihanItemRaw[]; siswa: SiswaNestedRaw | null }
@@ -138,7 +146,13 @@ type TagihanSiswaSisa  = TagihanSisa & { payment_token: string | null }
 type BeasiswaSiswaRaw  = { siswa_id: string; berlaku_mulai: string | null; berlaku_sampai: string | null; beasiswa: { jenis_potongan: 'persen' | 'nominal'; persen: number | null; nominal: number | null; beasiswa_komponen: { komponen_id: string }[] } | null }
 type IndividuSiswaRaw  = { siswa_id: string; komponen_id: string; nominal: number; komponen: { nama: string; jenis: string } | null }
 type PaketNominalRaw   = { paket_kelas: { kelas_id: string }[]; paket_komponen: { komponen_id: string; nominal: number; komponen: { jenis: string } | null }[] }
-type CatatSiswaResult  = { id: string; nama: string; nis: string | null; no_wa: string | null; nama_wali: string | null; kelas: { id: string; nama: string; warna: string } | null }
+type CatatSiswaResult  = {
+  id: string; nama: string; nis: string | null; no_wa: string | null; nama_wali: string | null
+  kelas: { id: string; nama: string; warna: string } | null
+  /** Siswa pindah/keluar (lib/keluarSiswa): kelas_id-nya kosong, kelas terakhir disimpan sebagai teks */
+  keluar?: { jenis: JenisKeluar; kelas: string | null }
+}
+type CatatSiswaRaw = Omit<CatatSiswaResult, 'keluar'> & { status: string; jenis_alumni: string | null; kelas_terakhir: string | null }
 type PembayaranRow     = { id: string; jumlah: number; metode: string; tanggal_bayar: string; catatan: string | null; alokasi: unknown }
 /** Tagihan bulan ini di modal Catat Pembayaran — untuk ringkasan dan riwayatnya */
 type CatatTagihanRow   = { id: string; total_nominal: number; status: string; bulan: number; tahun: number }
@@ -340,7 +354,7 @@ function TagihanAktifContent() {
         .from('tagihan')
         // kelas_terakhir: alias kolom teks `siswa.kelas` — snapshot kelas terakhir alumni.
         // Perlu di-alias karena `kelas` sudah dipakai sebagai alias relasi kelas_id.
-        .select('id, total_nominal, status, created_at, jatuh_tempo, payment_token, tagihan_item(id, komponen_id, nama_komponen, nominal, potongan), siswa:siswa_id(id, nama, nis, no_wa, nama_wali, status, kelas_terakhir:kelas, kelas:kelas_id(id, nama, jenjang, warna))')
+        .select('id, total_nominal, status, created_at, jatuh_tempo, payment_token, tagihan_item(id, komponen_id, nama_komponen, nominal, potongan), siswa:siswa_id(id, nama, nis, no_wa, nama_wali, status, jenis_alumni, kelas_terakhir:kelas, kelas:kelas_id(id, nama, jenjang, warna))')
         .eq('sekolah_id', sid)
         .eq('bulan', bulan)
         .eq('tahun', tahun)
@@ -599,6 +613,7 @@ function TagihanAktifContent() {
         kelas_jenjang: kelas?.jenjang ?? '',
         kelas_warna:   kelas?.warna ?? '#1A2C4E',
         is_alumni:     r.siswa?.status === 'alumni',
+        jenis_alumni:  bacaJenisAlumni(r.siswa?.jenis_alumni),
         total_nominal: ini.total_nominal,
         sisa_bulan_ini: masihBersisa(ini) ? sisaTagihan(ini) : 0,
         total_ditagih: tautan ? tagihanTertagih(semua, tautan).total : 0,
@@ -730,20 +745,36 @@ function TagihanAktifContent() {
       // Nama dan NIS dicari lewat dua .ilike(), bukan satu .or(): string .or() dipakai apa
       // adanya, jadi koma atau kurung di ketikan bisa menyisipkan kondisi filter lain
       const pola = polaIlike(catatQuery)
+      // Siswa aktif, ditambah siswa pindah/keluar (lib/keluarSiswa) — yang terakhir hanya
+      // kalau masih punya tagihan belum lunas. String .or() di sini tetap, bukan ketikan.
       const cari = (kolom: 'nama' | 'nis') => supabase
         .from('siswa')
-        .select('id, nama, nis, no_wa, nama_wali, kelas:kelas_id(id, nama, warna)')
+        .select('id, nama, nis, no_wa, nama_wali, status, jenis_alumni, kelas_terakhir:kelas, kelas:kelas_id(id, nama, warna)')
         .eq('sekolah_id', sekolahId)
-        .eq('status', 'aktif')
+        .or('status.eq.aktif,and(status.eq.alumni,jenis_alumni.in.(pindah,keluar))')
         .ilike(kolom, pola)
-        .limit(5)
+        .limit(8)
       const [perNama, perNis] = await Promise.all([cari('nama'), cari('nis')])
       // Siswa yang cocok di nama sekaligus NIS cukup tampil sekali
-      const hasil = new Map<string, CatatSiswaResult>()
-      for (const s of [...(perNama.data ?? []), ...(perNis.data ?? [])] as unknown as CatatSiswaResult[]) {
-        if (!hasil.has(s.id)) hasil.set(s.id, s)
+      const unik = new Map<string, CatatSiswaRaw>()
+      for (const s of [...(perNama.data ?? []), ...(perNis.data ?? [])] as unknown as CatatSiswaRaw[]) {
+        if (!unik.has(s.id)) unik.set(s.id, s)
       }
-      setCatatResults([...hasil.values()].slice(0, 5))
+      const keluarIds = [...unik.values()].filter(s => s.status !== 'aktif').map(s => s.id)
+      const masihBerutang = new Set<string>()
+      if (keluarIds.length > 0) {
+        const { data: sisa } = await supabase.from('tagihan').select('siswa_id')
+          .eq('sekolah_id', sekolahId).in('siswa_id', keluarIds).neq('status', 'lunas').limit(1000)
+        for (const t of (sisa ?? []) as { siswa_id: string }[]) masihBerutang.add(t.siswa_id)
+      }
+      const hasil: CatatSiswaResult[] = []
+      for (const { status, jenis_alumni, kelas_terakhir, ...s } of unik.values()) {
+        if (status === 'aktif') hasil.push(s)
+        else if (masihBerutang.has(s.id) && adalahJenisKeluar(jenis_alumni)) {
+          hasil.push({ ...s, keluar: { jenis: jenis_alumni, kelas: kelas_terakhir } })
+        }
+      }
+      setCatatResults(hasil.slice(0, 5))
       setCatatSearching(false)
     }, 300)
     return () => clearTimeout(timer)
@@ -1051,7 +1082,7 @@ function TagihanAktifContent() {
         nomor:        nomorKwitansi(catatTanggal),
         namaSiswa:    catatSelected.nama,
         nis:          catatSelected.nis,
-        kelas:        catatSelected.kelas?.nama ?? null,
+        kelas:        catatSelected.kelas?.nama ?? catatSelected.keluar?.kelas ?? null,
         namaWali:     catatSelected.nama_wali?.trim() || null,
         tanggalBayar: catatTanggal,
         metode:       catatMetode,
@@ -1588,16 +1619,14 @@ function TagihanAktifContent() {
                           </div>
                         </td>
 
-                        {/* Kelas — alumni tidak punya kelas aktif, tandai eksplisit */}
+                        {/* Kelas — alumni / pindah / keluar tidak punya kelas aktif, tandai eksplisit */}
                         <td style={sTd}>
                           {t.is_alumni ? (
-                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, background: '#EDE9FE', color: '#6D28D9', border: '1.5px solid #DDD6FE', borderRadius: 8, padding: '3px 10px', fontSize: '0.75rem', fontWeight: 700, whiteSpace: 'nowrap' }}>
-                              <GraduationCap size={13} />
-                              Alumni
+                            <LencanaAlumni jenis={t.jenis_alumni} ukuran="sedang">
                               {t.kelas_nama !== '—' && (
                                 <span style={{ fontWeight: 600, opacity: 0.75 }}>· {t.kelas_nama}</span>
                               )}
-                            </span>
+                            </LencanaAlumni>
                           ) : (
                             <span style={{ background: `${avatarColor}20`, color: avatarColor, border: `1.5px solid ${avatarColor}55`, borderRadius: 8, padding: '3px 10px', fontSize: '0.75rem', fontWeight: 700, display: 'inline-block', whiteSpace: 'nowrap' }}>
                               {t.kelas_nama}
@@ -1719,8 +1748,11 @@ function TagihanAktifContent() {
                     {getInitials(catatSelected.nama)}
                   </div>
                   <div style={{ flex: 1 }}>
-                    <div style={{ fontWeight: 700, fontSize: '0.875rem', color: '#1A2C4E' }}>{catatSelected.nama}</div>
-                    <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>{catatSelected.kelas?.nama ?? '—'} &bull; NIS {catatSelected.nis ?? '-'}</div>
+                    <div style={{ fontWeight: 700, fontSize: '0.875rem', color: '#1A2C4E', display: 'flex', alignItems: 'center', gap: 6 }}>
+                      {catatSelected.nama}
+                      {catatSelected.keluar && <LencanaAlumni jenis={catatSelected.keluar.jenis} />}
+                    </div>
+                    <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>{kelasCatat(catatSelected)} &bull; NIS {catatSelected.nis ?? '-'}</div>
                   </div>
                   <button onClick={lepasCatatSiswa} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#94A3B8', padding: 4, display: 'flex' }}><X size={15} /></button>
                 </div>
@@ -1746,8 +1778,11 @@ function TagihanAktifContent() {
                             {getInitials(s.nama)}
                           </div>
                           <div>
-                            <div style={{ fontWeight: 700, fontSize: '0.875rem', color: '#1A2C4E' }}>{s.nama}</div>
-                            <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>{s.kelas?.nama ?? '—'} &bull; NIS {s.nis ?? '-'}</div>
+                            <div style={{ fontWeight: 700, fontSize: '0.875rem', color: '#1A2C4E', display: 'flex', alignItems: 'center', gap: 6 }}>
+                              {s.nama}
+                              {s.keluar && <LencanaAlumni jenis={s.keluar.jenis} />}
+                            </div>
+                            <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>{kelasCatat(s)} &bull; NIS {s.nis ?? '-'}</div>
                           </div>
                         </div>
                       ))}

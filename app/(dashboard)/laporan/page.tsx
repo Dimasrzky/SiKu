@@ -33,6 +33,7 @@ import { HeaderLaporan } from '@/components/laporan/HeaderLaporan'
 import { FilterLaporan } from '@/components/laporan/FilterLaporan'
 import { TrenTagihanChart } from '@/components/laporan/TrenTagihanChart'
 import { CariSiswa, type SiswaCari } from '@/components/laporan/CariSiswa'
+import { bacaJenisAlumni, LABEL_ALUMNI } from '@/lib/keluarSiswa'
 import { KartuTab } from '@/components/laporan/KartuTab'
 import {
   KartuRingkasanUtama, KomposisiStatus, KomponenBelumDibayar, UmurTunggakan, PembayaranPerJenjang,
@@ -377,13 +378,16 @@ function LaporanContent() {
       if (!lama || t.tahun * 12 + t.bulan > lama.tahun * 12 + lama.bulan) terbaru.set(t.siswa_id, t)
     }
     return [...terbaru.values()]
-      .map(t => ({
-        id:       t.siswa_id,
-        nama:     t.siswa?.nama ?? '—',
-        nis:      t.siswa?.nis ?? null,
-        kelas:    t.is_alumni ? 'Alumni' : (t.kelas_id ? kelas.get(t.kelas_id)?.nama ?? '—' : '—'),
-        isAlumni: t.is_alumni,
-      }))
+      .map(t => {
+        const alumni = t.is_alumni ? bacaJenisAlumni(t.siswa?.jenis_alumni) : null
+        return {
+          id:     t.siswa_id,
+          nama:   t.siswa?.nama ?? '—',
+          nis:    t.siswa?.nis ?? null,
+          kelas:  alumni ? LABEL_ALUMNI[alumni] : (t.kelas_id ? kelas.get(t.kelas_id)?.nama ?? '—' : '—'),
+          alumni,
+        }
+      })
       .sort((a, b) => a.nama.localeCompare(b.nama, 'id'))
   }, [metrikRows, kelas])
 

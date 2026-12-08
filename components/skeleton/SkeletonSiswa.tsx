@@ -122,6 +122,7 @@ export const SkeletonDaftarSiswa = () => (
                   <div style={{ display: 'flex', gap: '1rem', alignItems: 'center' }}>
                     <Blok lebar={27} tinggi={27} sudut={6} />
                     <Blok lebar={26} tinggi={26} sudut={6} />
+                    <Blok lebar={26} tinggi={26} sudut={6} />
                     <Blok lebar={27} tinggi={27} sudut={4} />
                   </div>
                 </td>

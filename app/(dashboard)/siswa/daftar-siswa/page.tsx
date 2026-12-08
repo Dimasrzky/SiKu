@@ -7,7 +7,7 @@ import {
   Plus, Download, X,
   AlertCircle, CheckCircle2, Users,
   Search, ChevronDown,
-  Eye, Trash2,
+  Eye, Trash2, LogOut, SquarePen,
 } from 'lucide-react'
 import * as XLSX from 'xlsx'
 import Image from 'next/image'
@@ -15,6 +15,8 @@ import { supabase } from '@/lib/supabase'
 import { kunciKelas } from '@/lib/namaKelas'
 import { ambilSemua, ambilPerPotong } from '@/lib/ambilSemua'
 import { SkeletonDaftarSiswa } from '@/components/skeleton/SkeletonSiswa'
+import ModalKeluarkanSiswa from '@/components/ModalKeluarkanSiswa'
+import type { HasilKeluar } from '@/lib/keluarSiswa'
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
@@ -165,7 +167,11 @@ export default function DaftarSiswaPage() {
   const [editNoWaError, setEditNoWaError] = useState('')
   const [editSaving,    setEditSaving]    = useState(false)
   const [editError,     setEditError]     = useState('')
-  const [editToast,     setEditToast]     = useState(false)
+  // Pesan toast di atas halaman; kosong = tidak tampil
+  const [editToast,     setEditToast]     = useState('')
+
+  // Keluarkan siswa (pindah / keluar) — lib/keluarSiswa
+  const [keluarSiswa,   setKeluarSiswa]   = useState<SiswaRow | null>(null)
 
   // Import Excel flow
   const [previewRows,       setPreviewRows]       = useState<ParsedRow[] | null>(null)
@@ -532,8 +538,23 @@ export default function DaftarSiswaPage() {
     await loadSiswa(sekolahId)
     setEditSiswa(null)
     setEditSaving(false)
-    setEditToast(true)
-    setTimeout(() => setEditToast(false), 2500)
+    tampilkanToast('Data berhasil diubah')
+  }
+
+  const tampilkanToast = (pesan: string, lama = 2500) => {
+    setEditToast(pesan)
+    setTimeout(() => setEditToast(''), lama)
+  }
+
+  // ── Keluarkan siswa ───────────────────────────────────────────────────────
+
+  const handleKeluarSelesai = async (hasil: HasilKeluar) => {
+    const nama = keluarSiswa?.nama ?? 'Siswa'
+    setKeluarSiswa(null)
+    await Promise.all([loadSiswa(sekolahId), loadBeasiswa(sekolahId)])
+    tampilkanToast(hasil.dihapus > 0
+      ? `${nama} dikeluarkan · ${hasil.dihapus} tagihan sesudah bulan keluar dihapus`
+      : `${nama} dikeluarkan dan dipindah ke Alumni`, 4000)
   }
 
   // ── View Mode computed ───────────────────────────────────────────────────
@@ -816,7 +837,7 @@ export default function DaftarSiswaPage() {
         willChange: 'transform, opacity',
       }}>
         <CheckCircle2 size={18} color="#4ADE80" />
-        Data berhasil diubah
+        {editToast}
       </div>
     )}
     <div className="dashboard-content">
@@ -1014,7 +1035,7 @@ export default function DaftarSiswaPage() {
             ) : filterJenjang ? (
               <tbody>
                 {filteredList.map(s => (
-                  <SiswaTableRow key={s.id} s={s} bsMap={siswaBeasiswaMap} onDelete={setDeleteSiswa} onEdit={openEdit} onView={setViewSiswa} />
+                  <SiswaTableRow key={s.id} s={s} bsMap={siswaBeasiswaMap} onDelete={setDeleteSiswa} onEdit={openEdit} onView={setViewSiswa} onKeluar={setKeluarSiswa} />
                 ))}
               </tbody>
             ) : (
@@ -1036,7 +1057,7 @@ export default function DaftarSiswaPage() {
                       </td>
                     </tr>
                     {groupItems.map(s => (
-                      <SiswaTableRow key={s.id} s={s} bsMap={siswaBeasiswaMap} onDelete={setDeleteSiswa} onEdit={openEdit} onView={setViewSiswa} />
+                      <SiswaTableRow key={s.id} s={s} bsMap={siswaBeasiswaMap} onDelete={setDeleteSiswa} onEdit={openEdit} onView={setViewSiswa} onKeluar={setKeluarSiswa} />
                     ))}
                   </tbody>
                 )
@@ -1121,6 +1142,14 @@ export default function DaftarSiswaPage() {
       onSave={handleEditSave} onClose={() => setEditSiswa(null)}
     />}
 
+    {keluarSiswa && (
+      <ModalKeluarkanSiswa
+        siswa={{ id: keluarSiswa.id, nama: keluarSiswa.nama, nis: keluarSiswa.nis, kelas: keluarSiswa.kelas }}
+        onClose={() => setKeluarSiswa(null)}
+        onSelesai={handleKeluarSelesai}
+      />
+    )}
+
     {deleteSiswa && (
       <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.45)', zIndex: 9999, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '1rem' }}>
         <div style={{ background: '#fff', borderRadius: 16, padding: '1.75rem', maxWidth: 380, width: '100%', textAlign: 'center', boxShadow: '0 24px 64px rgba(0,0,0,0.2)' }}>
@@ -1130,6 +1159,9 @@ export default function DaftarSiswaPage() {
           <h3 style={{ fontSize: '1rem', fontWeight: 700, color: '#1A2C4E', margin: '0 0 0.4rem' }}>Hapus siswa?</h3>
           <p style={{ fontSize: '0.85rem', color: '#64748B', margin: '0 0 1.5rem', lineHeight: 1.5 }}>
             Data <strong>{deleteSiswa.nama}</strong> akan dihapus permanen beserta seluruh riwayat yang terkait.
+          </p>
+          <p style={{ fontSize: '0.8rem', color: '#92400E', background: '#FEF3C7', borderRadius: 8, padding: '0.55rem 0.75rem', margin: '-0.75rem 0 1.25rem', lineHeight: 1.5, textAlign: 'left' }}>
+            Siswa pindah atau keluar? Pakai tombol <strong>Keluarkan</strong> supaya riwayat pembayarannya tetap tersimpan.
           </p>
           <div style={{ display: 'flex', gap: '0.6rem' }}>
             <button onClick={() => setDeleteSiswa(null)} style={{ ...sBtnSecondary, flex: 1, padding: '0.65rem' }}>Batal</button>
@@ -1232,12 +1264,13 @@ export default function DaftarSiswaPage() {
 
 // ── Siswa table row ───────────────────────────────────────────────────────────
 
-function SiswaTableRow({ s, bsMap, onDelete, onEdit, onView }: {
+function SiswaTableRow({ s, bsMap, onDelete, onEdit, onView, onKeluar }: {
   s:        SiswaRow
   bsMap:    Map<string, SiswaBeasiswaInfo[]>
   onDelete: (s: SiswaRow) => void
   onEdit:   (s: SiswaRow) => void
   onView:   (s: SiswaRow) => void
+  onKeluar: (s: SiswaRow) => void
 }) {
   const p = s.nama.trim().split(' ').filter(Boolean)
   const inisial = p.length >= 2 ? (p[0][0] + p[1][0]).toUpperCase() : s.nama.slice(0, 2).toUpperCase()
@@ -1280,8 +1313,13 @@ function SiswaTableRow({ s, bsMap, onDelete, onEdit, onView }: {
       <td style={{ padding: '0.75rem 1.25rem' }}>
         <div style={{ display: 'flex', gap: '1rem', alignItems: 'center' }}>
           <button onClick={() => onView(s)} style={{ background: 'transparent', border: 'none', cursor: 'pointer', color: '#1A2C4E', padding: '0.35rem', display: 'flex' }}><Eye size={16} /></button>
-          <button onClick={() => onEdit(s)} style={{ background: 'transparent', border: 'none', cursor: 'pointer', padding: '0.35rem', display: 'flex' }}>
-            <Image src="/icons/IconEdit2.png" width={15} height={15} alt="edit" />
+          <button onClick={() => onEdit(s)} title="Edit siswa" aria-label={`Edit ${s.nama}`}
+            style={{ background: 'transparent', border: 'none', cursor: 'pointer', color: '#1A2C4E', padding: '0.35rem', display: 'flex' }}>
+            <SquarePen size={18} strokeWidth={2.2} />
+          </button>
+          <button onClick={() => onKeluar(s)} title="Keluarkan (pindah / keluar sekolah)" aria-label={`Keluarkan ${s.nama}`}
+            style={{ background: 'transparent', border: 'none', cursor: 'pointer', color: '#B45309', padding: '0.35rem', display: 'flex' }}>
+            <LogOut size={16} />
           </button>
           <button onClick={() => onDelete(s)} style={{ background: '#DA8181', border: 'none', borderRadius: 4, cursor: 'pointer', color: '#fff', padding: '0.35rem', display: 'flex', boxShadow: '2px 4px 4px #a8a8a88c' }}><Trash2 size={16} /></button>
         </div>

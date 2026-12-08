@@ -9,6 +9,7 @@ import {
 import { supabase } from '@/lib/supabase'
 import { Blok, BlokTeks, giliran } from '@/components/skeleton/Blok'
 import { SkeletonAlumni } from '@/components/skeleton/SkeletonSiswa'
+import AktifkanKembaliSiswa from '@/components/AktifkanKembaliSiswa'
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -60,6 +61,9 @@ const formatDate = (iso: string) => {
 }
 
 const AVATAR_COLORS = ['#7C3AED', '#2563EB', '#059669', '#DC2626', '#D97706', '#0891B2', '#1A2C4E']
+
+/** Siswa yang pindah/keluar sebelum lulus — bisa diaktifkan kembali (lib/keluarSiswa) */
+const keluarSekolah = (a: AlumniRow): boolean => a.jenis_alumni === 'pindah' || a.jenis_alumni === 'keluar'
 
 function getInitials(nama: string): string {
   return nama.trim().split(/\s+/).slice(0, 2).map(w => w[0]?.toUpperCase() ?? '').join('')
@@ -466,7 +470,7 @@ export default function AlumniPage() {
                         {totalAlumni === 0 ? 'Belum ada data alumni' : 'Tidak ada alumni sesuai filter'}
                       </div>
                       {totalAlumni === 0 && (
-                        <div style={{ fontSize: '0.78rem', color: '#94A3B8' }}>Alumni akan muncul setelah proses kenaikan kelas dijalankan</div>
+                        <div style={{ fontSize: '0.78rem', color: '#94A3B8' }}>Alumni akan muncul setelah proses kenaikan kelas dijalankan atau siswa dikeluarkan dari Daftar Siswa</div>
                       )}
                     </div>
                   </td>
@@ -596,11 +600,11 @@ export default function AlumniPage() {
               <div style={{ padding: '0 1.5rem' }}>
                 {[
                   { label: 'NIS',            value: viewAlumni.nis ?? viewAlumni.nisn ?? '—' },
-                  { label: 'Angkatan',       value: viewAlumni.tahun_lulus ?? '—' },
+                  { label: keluarSekolah(viewAlumni) ? 'Tahun keluar' : 'Angkatan', value: viewAlumni.tahun_lulus ?? '—' },
                   { label: 'Kelas terakhir', value: viewAlumni.kelas ?? '—' },
                   { label: 'Orang tua',      value: viewAlumni.nama_wali ?? '—' },
                   { label: 'Nomor WhatsApp', value: viewAlumni.no_wa ?? '—' },
-                  { label: 'Tanggal lulus',  value: viewAlumni.tanggal_lulus ? formatDate(viewAlumni.tanggal_lulus) : '—' },
+                  { label: keluarSekolah(viewAlumni) ? 'Tanggal keluar' : 'Tanggal lulus', value: viewAlumni.tanggal_lulus ? formatDate(viewAlumni.tanggal_lulus) : '—' },
                 ].map(({ label, value }) => (
                   <div key={label} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0.65rem 0', borderBottom: '1px solid #F8FAFC', fontSize: '0.82rem' }}>
                     <span style={{ color: '#64748B', fontWeight: 500 }}>{label}</span>
@@ -711,7 +715,18 @@ export default function AlumniPage() {
             </div>
 
             {/* ── Footer ── */}
-            <div style={{ padding: '0.875rem 1.5rem', borderTop: '1.5px solid #F1F5F9', display: 'flex', justifyContent: 'flex-end', flexShrink: 0 }}>
+            <div style={{ padding: '0.875rem 1.5rem', borderTop: '1.5px solid #F1F5F9', display: 'flex', justifyContent: 'flex-end', alignItems: 'flex-start', gap: '0.6rem', flexWrap: 'wrap', flexShrink: 0 }}>
+              {keluarSekolah(viewAlumni) && (
+                <AktifkanKembaliSiswa
+                  key={viewAlumni.id}
+                  siswa={{ id: viewAlumni.id, nama: viewAlumni.nama, kelasTerakhir: viewAlumni.kelas }}
+                  onSelesai={() => {
+                    const id = viewAlumni.id
+                    setAlumniList(prev => prev.filter(a => a.id !== id))
+                    setViewAlumni(null)
+                  }}
+                />
+              )}
               <button
                 onClick={() => setViewAlumni(null)}
                 style={{ padding: '0.55rem 1.5rem', borderRadius: 10, border: '1.5px solid #E2E8F0', background: '#fff', fontSize: '0.875rem', fontWeight: 600, color: '#475569', cursor: 'pointer', fontFamily: 'inherit' }}

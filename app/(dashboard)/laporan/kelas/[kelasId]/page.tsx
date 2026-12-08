@@ -4,7 +4,9 @@ import { Suspense, useMemo, useState } from 'react'
 import Link from 'next/link'
 import Image from 'next/image'
 import { useParams } from 'next/navigation'
-import { ArrowDown, ArrowUp, Database, GraduationCap } from 'lucide-react'
+import { ArrowDown, ArrowUp, Database } from 'lucide-react'
+import { LencanaAlumni } from '@/components/LencanaAlumni'
+import { bacaJenisAlumni, type JenisAlumni } from '@/lib/keluarSiswa'
 import {
   hitungRingkasan, nilaiSiswa, URUTAN_STATUS_SISWA,
   type StatusSiswa, type PenilaianSiswa,
@@ -40,7 +42,8 @@ interface BarisSiswa extends PenilaianSiswa {
   nis:      string | null
   noWa:     string | null
   namaWali: string
-  isAlumni: boolean
+  /** null = siswa aktif; selain itu lulus, pindah, atau keluar */
+  alumni:   JenisAlumni | null
   tagihan:  TagihanLaporan[]
   tunggakan: TagihanLaporan[]
 }
@@ -103,7 +106,7 @@ function LaporanKelasContent() {
         nis:      s?.nis ?? null,
         noWa:     s?.no_wa ?? null,
         namaWali: s?.nama_wali ?? '',
-        isAlumni: daftar[0].is_alumni,
+        alumni:   daftar[0].is_alumni ? bacaJenisAlumni(s?.jenis_alumni) : null,
         tagihan:  daftar,
         ...nilaiSiswa(daftar, pada),
       }
@@ -322,11 +325,7 @@ function LaporanKelasContent() {
                             <Link href={`/laporan/siswa/${s.siswaId}${qsFilter}`} style={{ color: '#1A2C4E', textDecoration: 'none' }}>
                               {s.nama}
                             </Link>
-                            {s.isAlumni && (
-                              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 3, background: '#EDE9FE', color: '#6D28D9', fontSize: '0.66rem', fontWeight: 700, padding: '1px 7px', borderRadius: 10 }}>
-                                <GraduationCap size={11} /> Alumni
-                              </span>
-                            )}
+                            {s.alumni && <LencanaAlumni jenis={s.alumni} />}
                           </div>
                           <div style={{ fontSize: '0.7rem', color: '#94A3B8' }}>NIS {s.nis ?? '—'}</div>
                         </td>

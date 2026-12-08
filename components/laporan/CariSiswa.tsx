@@ -3,9 +3,15 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import { Search, GraduationCap } from 'lucide-react'
+import { Search } from 'lucide-react'
+import { LencanaAlumni } from '@/components/LencanaAlumni'
+import type { JenisAlumni } from '@/lib/keluarSiswa'
 
-export interface SiswaCari { id: string; nama: string; nis: string | null; kelas: string; isAlumni: boolean }
+export interface SiswaCari {
+  id: string; nama: string; nis: string | null; kelas: string
+  /** null = siswa aktif; selain itu lulus, pindah, atau keluar */
+  alumni: JenisAlumni | null
+}
 
 /**
  * Lompat langsung ke profil siswa dari halaman laporan (prinsip 5 draft: sekolah
@@ -63,7 +69,7 @@ export function CariSiswa({ siswa, qsFilter }: { siswa: SiswaCari[]; qsFilter: s
               style={{ display: 'block', padding: '0.6rem 1rem', textDecoration: 'none', borderBottom: '1px solid #F8FAFC' }}>
               <div style={{ fontSize: '0.82rem', fontWeight: 700, color: '#0F172A', display: 'flex', alignItems: 'center', gap: 6 }}>
                 {s.nama}
-                {s.isAlumni && <GraduationCap size={13} color="#6D28D9" aria-label="Alumni" />}
+                {s.alumni && <LencanaAlumni jenis={s.alumni} />}
               </div>
               <div style={{ fontSize: '0.72rem', color: '#94A3B8' }}>NIS {s.nis ?? '—'} · {s.kelas}</div>
             </Link>

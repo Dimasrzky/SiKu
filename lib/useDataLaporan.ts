@@ -31,6 +31,8 @@ export interface TagihanItemLaporan {
 
 export interface SiswaLaporan {
   status:    string | null
+  /** Untuk status 'alumni': lulus, pindah, atau keluar (lib/keluarSiswa) */
+  jenis_alumni: string | null
   nama:      string
   nis:       string | null
   no_wa:     string | null
@@ -109,7 +111,7 @@ export function useDataLaporan(opsi: { siswaId?: string } = {}) {
       const [tagihanRes, pembRes, { data: kelasData }, { data: sekolahData }, { data: taAktif }, { data: taArsip }] = await Promise.all([
         ambilSemua<TagihanRawLaporan>((dari, sampai) => {
           let q = supabase.from('tagihan')
-            .select('id, siswa_id, kelas_id, total_nominal, status, bulan, tahun, jatuh_tempo, payment_token, siswa:siswa_id(status, nama, nis, no_wa, nama_wali), tagihan_item(id, komponen_id, nama_komponen, nominal, potongan, komponen:komponen_id(nama))')
+            .select('id, siswa_id, kelas_id, total_nominal, status, bulan, tahun, jatuh_tempo, payment_token, siswa:siswa_id(status, jenis_alumni, nama, nis, no_wa, nama_wali), tagihan_item(id, komponen_id, nama_komponen, nominal, potongan, komponen:komponen_id(nama))')
             .eq('sekolah_id', sekolahId)
           if (siswaId) q = q.eq('siswa_id', siswaId)
           return q.order('id').range(dari, sampai)
