@@ -41,7 +41,16 @@ import { bacaAlokasi, rincianKomponen, type AlokasiKomponen, type ItemRincian } 
 export interface RincianTagihan {
   komponen_id: string | null
   nominal:     number
+  /**
+   * Terisi = baris pembelian (tagihan_item.dibeli_pada, lib/pembelian). Satu komponen boleh
+   * dibeli berkali-kali di satu tagihan, jadi baris ini di luar aturan "satu baris per
+   * komponen": tidak pernah dibuang, ditimpa nominalnya, dipotong beasiswa, maupun dihitung
+   * sebagai komponen yang sudah tercatat.
+   */
+  dibeli_pada?: string | null
 }
+
+export const barisPembelian = (i: { dibeli_pada?: string | null }): boolean => !!i.dibeli_pada
 
 export interface KomponenPaket {
   komponen_id: string
@@ -94,7 +103,7 @@ export function potonganPerKomponen(
   let total = 0
   for (const bs of beasiswa) {
     for (const kid of bs.komponen_ids) {
-      const idx = rincian.findIndex(i => i.komponen_id === kid)
+      const idx = rincian.findIndex(i => i.komponen_id === kid && !barisPembelian(i))
       if (idx < 0) continue
       // Potongan negatif (data lama atau isian yang lolos) akan menaikkan total — dianggap 0
       const potongan = Math.max(0, bs.jenis_potongan === 'persen'
@@ -205,7 +214,7 @@ export function susulanTagihanLunas(a: {
   bulan:          number
   tahun:          number
   totalTersimpan: number
-  rincian:        (ItemRincian & { komponen_id: string | null })[]
+  rincian:        (ItemRincian & { komponen_id: string | null; dibeli_pada: string | null })[]
   pembayaran:     { id: string; jumlah: number; alokasi: unknown }[]
   individu:       KomponenIndividu[]
   /** Komponen lengkap tagihan yang terbit lewat bayar di muka; kosong untuk tagihan lain */
@@ -214,7 +223,7 @@ export function susulanTagihanLunas(a: {
   ta:             PeriodeTahunAjaran | null
   riwayat:        RiwayatTagih
 }): SusulanLunas | null {
-  const tercatat = new Set(a.rincian.map(i => i.komponen_id))
+  const tercatat = new Set(a.rincian.filter(i => !barisPembelian(i)).map(i => i.komponen_id))
   const susulan: KomponenIndividu[] = []
   for (const k of [...a.individu.filter(x => bukanBulanan(x.jenis)), ...a.saatTiba]) {
     if (tercatat.has(k.komponen_id)) continue
@@ -281,7 +290,8 @@ export function hitungUlangTagihan<K extends KomponenIndividu>(a: {
   bulan:          number
   tahun:          number
   totalTersimpan: number
-  rincian:        (RincianTagihan & { potongan: number })[]
+  /** `dibeli_pada` WAJIB ikut dimuat: tanpanya baris pembelian dirapikan seperti komponen paket */
+  rincian:        (RincianTagihan & { potongan: number; dibeli_pada: string | null })[]
   /** Indeks baris `rincian` yang sudah dibayar penuh (komponenTerbayarPenuh) — nominal dan potongannya tidak diubah */
   terbayar:       ReadonlySet<number>
   individu:       K[]
@@ -304,7 +314,7 @@ export function hitungUlangTagihan<K extends KomponenIndividu>(a: {
   const pengganti    = new Map(a.individu.map(k => [k.komponen_id, k.nominal]))
   const nominalPaket = new Map(a.paket.map(k => [k.komponen_id, k.nominal]))
   const rincian: RincianTagihan[] = a.rincian.map((i, idx) => {
-    if (!i.komponen_id || a.terbayar.has(idx)) return i
+    if (!i.komponen_id || a.terbayar.has(idx) || barisPembelian(i)) return i
     const nominal = pengganti.get(i.komponen_id) ?? nominalPaket.get(i.komponen_id)
     return nominal === undefined ? i : { ...i, nominal }
   })
@@ -318,14 +328,14 @@ export function hitungUlangTagihan<K extends KomponenIndividu>(a: {
   if (a.rapikan && a.paket.length > 0) {
     const sudahAda = new Set<string>()
     rincian.forEach((i, idx) => {
-      if (!i.komponen_id) return
+      if (!i.komponen_id || barisPembelian(i)) return
       if (sudahAda.has(i.komponen_id) || (!pengganti.has(i.komponen_id) && !nominalPaket.has(i.komponen_id))) buang.add(idx)
       else sudahAda.add(i.komponen_id)
     })
   }
   const tetap = rincian.filter((_, idx) => !buang.has(idx))
 
-  const tercatat = new Set(tetap.map(i => i.komponen_id).filter((id): id is string => !!id))
+  const tercatat = new Set(tetap.filter(i => !barisPembelian(i)).map(i => i.komponen_id).filter((id): id is string => !!id))
   const susulan: K[] = []
   for (const k of a.individu) {
     if (tercatat.has(k.komponen_id)) continue

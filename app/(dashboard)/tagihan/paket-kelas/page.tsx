@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation'
 import Image from 'next/image'
 import { Trash2, Search, Pencil, Layers, AlertTriangle, Archive, ChevronRight, X, CalendarDays } from 'lucide-react'
 import { supabase } from '@/lib/supabase'
+import { JENIS_PEMBELIAN } from '@/lib/komponenTagihan'
 import { PeringatanKomponenPaket } from '@/components/PeringatanKomponenPaket'
 import { SkeletonPaketKelas } from '@/components/skeleton/SkeletonTagihan'
 
@@ -267,7 +268,8 @@ export default function PaketPerKelasPage() {
         jenjang:     k.jenjang,
         siswa_count: k.siswa?.[0]?.count ?? 0,
       })))
-      setKomponenList((kompData ?? []) as KomponenItem[])
+      // Komponen per pembelian ditagih lewat Catat Pembelian, tidak pernah lewat paket
+      setKomponenList(((kompData ?? []) as KomponenItem[]).filter(k => (k.jenis as string) !== JENIS_PEMBELIAN))
 
       const { adaPaketAktif, periodeTerakhir } = await loadPaket(sid, tahun)
 

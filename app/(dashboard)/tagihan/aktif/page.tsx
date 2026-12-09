@@ -136,7 +136,7 @@ interface SiswaTagihanRow {
 
 type KelasNestedRaw    = { id: string; nama: string; jenjang: string; warna: string }
 type SiswaNestedRaw    = { id: string; nama: string; nis: string | null; no_wa: string | null; nama_wali: string | null; status: string | null; jenis_alumni: string | null; kelas_terakhir: string | null; kelas: KelasNestedRaw | null }
-type TagihanItemRaw    = { id: string; komponen_id: string | null; nama_komponen: string; nominal: number; potongan: number }
+type TagihanItemRaw    = { id: string; komponen_id: string | null; nama_komponen: string; nominal: number; potongan: number; dibeli_pada: string | null }
 type BayarTagihanRaw   = { id: string; tagihan_id: string; jumlah: number; alokasi: unknown }
 type TagihanRawRow     = { id: string; total_nominal: number; status: string; created_at: string | null; jatuh_tempo: string | null; payment_token: string | null; tagihan_item: TagihanItemRaw[]; siswa: SiswaNestedRaw | null }
 type RiwayatRow        = { siswa_id: string; bulan: number; tahun: number; tagihan_item: { komponen_id: string | null }[] }
@@ -354,7 +354,7 @@ function TagihanAktifContent() {
         .from('tagihan')
         // kelas_terakhir: alias kolom teks `siswa.kelas` — snapshot kelas terakhir alumni.
         // Perlu di-alias karena `kelas` sudah dipakai sebagai alias relasi kelas_id.
-        .select('id, total_nominal, status, created_at, jatuh_tempo, payment_token, tagihan_item(id, komponen_id, nama_komponen, nominal, potongan), siswa:siswa_id(id, nama, nis, no_wa, nama_wali, status, jenis_alumni, kelas_terakhir:kelas, kelas:kelas_id(id, nama, jenjang, warna))')
+        .select('id, total_nominal, status, created_at, jatuh_tempo, payment_token, tagihan_item(id, komponen_id, nama_komponen, nominal, potongan, dibeli_pada), siswa:siswa_id(id, nama, nis, no_wa, nama_wali, status, jenis_alumni, kelas_terakhir:kelas, kelas:kelas_id(id, nama, jenjang, warna))')
         .eq('sekolah_id', sid)
         .eq('bulan', bulan)
         .eq('tahun', tahun)

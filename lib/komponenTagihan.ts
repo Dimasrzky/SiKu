@@ -2,18 +2,28 @@
 // Dipakai bersama oleh generate tagihan, rekalkulasi total di halaman tagihan aktif,
 // dan API recalculate-tagihan, supaya ketiganya tidak pernah memakai aturan berbeda.
 
-export type KomponenJenis = 'rutin_bulanan' | 'per_semester' | 'sekali_bayar'
+export type KomponenJenis = 'rutin_bulanan' | 'per_semester' | 'sekali_bayar' | 'per_pembelian'
+
+/**
+ * Komponen yang hanya ditagih saat bendahara mencatat pembelian (lib/pembelian), misalnya
+ * seragam yang dibeli bertahap. Tidak pernah ditagih otomatis — cakupanTagih → `lewati` —
+ * dan tidak bisa masuk paket kelas maupun komponen individu.
+ */
+export const JENIS_PEMBELIAN = 'per_pembelian'
+export const jenisPembelian = (jenis: string | null | undefined): boolean => jenis === JENIS_PEMBELIAN
 
 export const JENIS_LABEL: Record<string, string> = {
   rutin_bulanan: 'Rutin bulanan',
   sekali_bayar:  'Sekali bayar',
   per_semester:  'Per semester',
+  per_pembelian: 'Per pembelian',
 }
 
 export const JENIS_WARNA: Record<string, string> = {
   rutin_bulanan: '#69C183',
   sekali_bayar:  '#3C75B7',
   per_semester:  '#7D7ADC',
+  per_pembelian: '#D97706',
 }
 
 /** Urutan periode untuk membandingkan bulan/tahun tagihan. */
@@ -52,6 +62,7 @@ export type Cakupan =
  * - rutin_bulanan → tiap bulan
  * - per_semester  → sekali dalam semester yang memuat bulan tsb
  * - sekali_bayar  → sekali dalam satu tahun ajaran
+ * - per_pembelian → tidak pernah (ditagih lewat Catat Pembelian)
  *
  * Batas semester dibaca dari tanggal yang dikonfigurasi di tahun ajaran, bukan
  * bulan yang dipatok — sekolah bebas memakai kalender akademiknya sendiri.

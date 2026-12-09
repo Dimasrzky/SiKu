@@ -7,6 +7,8 @@ import Image from 'next/image'
 import { supabase } from '@/lib/supabase'
 import { polaIlike } from '@/lib/polaCari'
 import { bukanBulanan } from '@/lib/hitungUlangTagihan'
+import { jenisPembelian } from '@/lib/komponenTagihan'
+import { PembelianKomponen, type KomponenPembelian } from '@/components/PembelianKomponen'
 import { PeringatanKomponenPaket } from '@/components/PeringatanKomponenPaket'
 import { SkeletonKomponenIndividu } from '@/components/skeleton/SkeletonTagihan'
 
@@ -77,6 +79,8 @@ export default function IndividuPage() {
   const [sekolahId,    setSekolahId]    = useState('')
   const [kelasList,    setKelasList]    = useState<KelasItem[]>([])
   const [komponenList, setKomponenList] = useState<KomponenItem[]>([])
+  // Komponen per pembelian tahun ajaran aktif — kartu Pembelian hanya tampil kalau ada
+  const [komponenPembelian, setKomponenPembelian] = useState<KomponenPembelian[]>([])
   // kelas_id → (komponen_id → nominal paket), paket tahun ajaran aktif
   const [nominalPaketKelas, setNominalPaketKelas] = useState<Map<string, Map<string, number>>>(new Map())
   const [assignedList, setAssignedList] = useState<KomponenGrouped[]>([])
@@ -142,11 +146,14 @@ export default function IndividuPage() {
       item: { id: k.id, nama: k.nama, jenis: k.jenis, warna: k.kelas_warna ?? '#1A2C4E', nominal_default: k.nominal_default, di_paket: diPaket.has(k.id) } as KomponenItem,
       tahun_ajaran: k.tahun_ajaran,
     }))
-    const pilihan = semuaKomponen
-      .filter(k => !tahunAjaran || k.tahun_ajaran === tahunAjaran)
-      .map(k => k.item)
+    // Komponen per pembelian ditagih lewat Catat Pembelian, bukan di-assign
+    const periodeIni = semuaKomponen.filter(k => !tahunAjaran || k.tahun_ajaran === tahunAjaran)
+    const pilihan = periodeIni.filter(k => !jenisPembelian(k.item.jenis)).map(k => k.item)
 
     setKomponenList(pilihan)
+    setKomponenPembelian(periodeIni.filter(k => jenisPembelian(k.item.jenis)).map(({ item }) => ({
+      id: item.id, nama: item.nama, warna: item.warna, nominal_default: item.nominal_default,
+    })))
 
     // Load assignments (flat + grouped)
     const { data: assigns } = await supabase
@@ -700,6 +707,11 @@ export default function IndividuPage() {
             </div>
           </div>
         </div>
+      )}
+
+      {/* ── Pembelian (komponen per pembelian, mis. Seragam) ── */}
+      {komponenPembelian.length > 0 && sekolahId && (
+        <PembelianKomponen sekolahId={sekolahId} komponen={komponenPembelian} />
       )}
 
       {/* ── Tabel per-siswa ── */}

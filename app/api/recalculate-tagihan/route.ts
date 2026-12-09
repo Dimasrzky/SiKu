@@ -28,7 +28,9 @@ type PaketTotalRaw = {
 // komponen yang dihapus belakangan tetap terbaca di kuitansi lama
 type KompPaket = { komponen_id: string; nominal: number; nama: string; jenis: string }
 type TagihanItemInsert = { tagihan_id: string; komponen_id: string; nama_komponen: string; nominal: number; potongan?: number }
-type TagihanItemRaw = { id: string; komponen_id: string | null; nama_komponen: string; nominal: number; potongan: number }
+// dibeli_pada wajib dimuat di setiap pembacaan: baris pembelian di luar aturan satu baris per komponen
+type TagihanItemRaw = { id: string; komponen_id: string | null; nama_komponen: string; nominal: number; potongan: number; dibeli_pada: string | null }
+const ITEM_SELECT = 'id, komponen_id, nama_komponen, nominal, potongan, dibeli_pada'
 type TagihanItemTersimpan = TagihanItemRaw & { tagihan_id: string }
 type PembayaranRaw = { id: string; tagihan_id: string; jumlah: number; alokasi: unknown }
 type TagihanRaw = {
@@ -88,7 +90,7 @@ async function rincianSesudahSusulan(
     [...new Set(susulan.map(i => i.tagihan_id))],
     (ids, dari, sampai) => db
       .from('tagihan_item')
-      .select('id, tagihan_id, komponen_id, nama_komponen, nominal, potongan')
+      .select(`tagihan_id, ${ITEM_SELECT}`)
       .in('tagihan_id', ids)
       .order('id').range(dari, sampai),
   )
@@ -101,11 +103,12 @@ async function rincianSesudahSusulan(
   const rincian = new Map<string, TagihanItemRaw[]>()
   for (const it of [...res.data].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))) {
     const k = kunci(it.tagihan_id, it.komponen_id)
-    if (kunciSusulan.has(k)) {
+    // Baris pembelian bukan kembaran susulan: satu komponen boleh dibeli berkali-kali
+    if (kunciSusulan.has(k) && !it.dibeli_pada) {
       if (sudahAda.has(k)) { kembar.push(it.id); continue }
       sudahAda.add(k)
     }
-    rincian.set(it.tagihan_id, [...(rincian.get(it.tagihan_id) ?? []), { id: it.id, komponen_id: it.komponen_id, nama_komponen: it.nama_komponen, nominal: it.nominal, potongan: it.potongan }])
+    rincian.set(it.tagihan_id, [...(rincian.get(it.tagihan_id) ?? []), { id: it.id, komponen_id: it.komponen_id, nama_komponen: it.nama_komponen, nominal: it.nominal, potongan: it.potongan, dibeli_pada: it.dibeli_pada }])
   }
 
   for (let i = 0; i < kembar.length; i += UKURAN_HAPUS) {
@@ -153,7 +156,7 @@ async function recalculateAll(db: SupabaseClient, sid: string): Promise<number> 
     // Bertahap sampai habis: satu permintaan terpotong diam-diam di batas baris PostgREST
     ambilSemua<TagihanRaw>((dari, sampai) => db
       .from('tagihan')
-      .select('id, total_nominal, status, bulan, tahun, created_at, tagihan_item(id, komponen_id, nama_komponen, nominal, potongan), siswa:siswa_id(id, kelas:kelas_id(id))')
+      .select(`id, total_nominal, status, bulan, tahun, created_at, tagihan_item(${ITEM_SELECT}), siswa:siswa_id(id, kelas:kelas_id(id))`)
       .eq('sekolah_id', sid)
       .order('id').range(dari, sampai)),
     db
@@ -235,14 +238,14 @@ async function recalculateAll(db: SupabaseClient, sid: string): Promise<number> 
 
   if (backfillItems.length > 0) {
     const { data: tertulis, error } = await db
-      .from('tagihan_item').insert(backfillItems).select('id, tagihan_id, komponen_id, nama_komponen, nominal, potongan')
+      .from('tagihan_item').insert(backfillItems).select(`tagihan_id, ${ITEM_SELECT}`)
     if (error) throw galat('Gagal memulihkan rincian tagihan.', error)
     // Snapshot in-memory ikut diisi supaya rekalkulasi di bawah memakai hasil backfill,
     // bukan nol — tanpa ini perbaikannya butuh dua kali panggil. Id-nya dibutuhkan untuk
     // menulis potongan per komponen.
     const perTagihan = new Map<string, TagihanItemRaw[]>()
     for (const it of (tertulis ?? []) as TagihanItemTersimpan[]) {
-      perTagihan.set(it.tagihan_id, [...(perTagihan.get(it.tagihan_id) ?? []), { id: it.id, komponen_id: it.komponen_id, nama_komponen: it.nama_komponen, nominal: it.nominal, potongan: it.potongan }])
+      perTagihan.set(it.tagihan_id, [...(perTagihan.get(it.tagihan_id) ?? []), { id: it.id, komponen_id: it.komponen_id, nama_komponen: it.nama_komponen, nominal: it.nominal, potongan: it.potongan, dibeli_pada: it.dibeli_pada }])
     }
     for (const r of perluBackfill) {
       const baru = perTagihan.get(r.id)

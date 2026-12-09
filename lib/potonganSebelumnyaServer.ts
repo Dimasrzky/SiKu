@@ -41,6 +41,8 @@ type BeasiswaRaw = {
 }
 type ItemRaw = {
   id: string; komponen_id: string | null; nama_komponen: string; nominal: number; potongan: number
+  /** Terisi = baris pembelian: tidak pernah dipotong (potonganPerKomponen) */
+  dibeli_pada: string | null
   komponen: { jenis: string } | null
 }
 type TagihanRaw = {
@@ -88,7 +90,7 @@ async function muatBaris(db: SupabaseClient, sekolahId: string, saring: SaringPo
 
   const tagihanRes = await ambilPerPotong<TagihanRaw>([...perSiswa.keys()], (ids, dari, sampai) => db
     .from('tagihan')
-    .select('id, siswa_id, bulan, tahun, total_nominal, tagihan_item(id, komponen_id, nama_komponen, nominal, potongan, komponen:komponen_id(jenis)), siswa:siswa_id(nama, kelas:kelas_id(nama))')
+    .select('id, siswa_id, bulan, tahun, total_nominal, tagihan_item(id, komponen_id, nama_komponen, nominal, potongan, dibeli_pada, komponen:komponen_id(jenis)), siswa:siswa_id(nama, kelas:kelas_id(nama))')
     .eq('sekolah_id', sekolahId)
     .in('siswa_id', ids)
     .neq('status', 'lunas')

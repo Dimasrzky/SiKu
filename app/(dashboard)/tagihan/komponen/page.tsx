@@ -22,12 +22,14 @@ const TIPE_OPTIONS = [
   { value: 'rutin_bulanan', label: 'Rutin Bulanan' },
   { value: 'sekali_bayar',  label: 'Sekali Bayar'  },
   { value: 'per_semester',  label: 'Per Semester'  },
+  { value: 'per_pembelian', label: 'Per Pembelian' },
 ]
 
 const TIPE_WARNA: Record<string, string> = {
   rutin_bulanan: '#69C183',
   sekali_bayar:  '#3C75B7',
   per_semester:  '#7D7ADC',
+  per_pembelian: '#D97706',
 }
 
 const DEFAULT_IMPORT_WARNA = '#94A3B8'
@@ -36,6 +38,7 @@ const TIPE_ALIAS_MAP: Record<string, string> = {
   'rutin bulanan': 'rutin_bulanan', 'rutin_bulanan': 'rutin_bulanan', 'rutin': 'rutin_bulanan',
   'sekali bayar':  'sekali_bayar',  'sekali_bayar':  'sekali_bayar',  'sekali': 'sekali_bayar',
   'per semester':  'per_semester',  'per_semester':  'per_semester',   'semester': 'per_semester',
+  'per pembelian': 'per_pembelian', 'per_pembelian': 'per_pembelian', 'pembelian': 'per_pembelian',
 }
 
 const IMPORT_TEMPLATE_HEADERS = ['Nama Komponen', 'Tipe Pembayaran', 'Nominal Default', 'Keterangan']
@@ -1017,6 +1020,7 @@ export default function KomponenTagihanPage() {
     { value: 'rutin_bulanan', label: 'Rutin Bulanan' },
     { value: 'sekali_bayar',  label: 'Sekali Bayar'  },
     { value: 'per_semester',  label: 'Per Semester'  },
+    { value: 'per_pembelian', label: 'Per Pembelian' },
   ]
 
   return (
