@@ -177,7 +177,7 @@ export function PembelianKomponen({ sekolahId, komponen }: { sekolahId: string; 
         <div style={{ flex: 1 }}>
           <div style={{ fontWeight: 700, fontSize: '1.05rem', color: '#1A2C4E' }}>Pembelian</div>
           <div style={{ fontSize: '0.83rem', color: '#64748B' }}>
-            {komponen.map(k => k.nama).join(', ')} — tiap pembelian masuk tagihan bulan berjalan sebagai tagihan sendiri
+            Komponen yang dibeli satuan (bertipe Per Pembelian), dicatat setiap kali siswa membeli dan masuk tagihan bulan berjalan
           </div>
         </div>
         <button onClick={bukaBaru} style={{ ...sBtnNavy, flexShrink: 0 }}>
@@ -357,7 +357,7 @@ export function PembelianKomponen({ sekolahId, komponen }: { sekolahId: string; 
               <div>
                 <label style={sLabel}>Catatan <span style={{ fontWeight: 400, color: '#94A3B8' }}>(opsional)</span></label>
                 <input value={catatan} maxLength={MAKS_CATATAN_PEMBELIAN} onChange={e => setCatatan(e.target.value)}
-                  placeholder="Mis. 1 stel seragam batik" style={sInp} />
+                  placeholder="Mis. 2 stel seragam batik, 1 buku paket" style={sInp} />
               </div>
 
               <div style={{ fontSize: '0.78rem', color: '#92400E', background: '#FEF3C7', border: '1px solid #FDE68A', borderRadius: 8, padding: '0.55rem 0.8rem', lineHeight: 1.5 }}>
